@@ -186,7 +186,10 @@ def load_zone_lookup(path: Path | None = None) -> pd.DataFrame | None:
     path = Path(path) if path else get_data_dir() / ZONE_LOOKUP_RELATIVE
     if not path.is_file():
         return None
-    zones = pd.read_csv(path)
+    # keep_default_na=False: the TLC file uses literal "N/A" (e.g. zone 265,
+    # borough "N/A", zone "Outside of NYC"). pandas would otherwise turn it
+    # into NaN and merge it with zone 264 ("Unknown").
+    zones = pd.read_csv(path, keep_default_na=False, dtype=str)
     missing = [c for c in ZONE_LOOKUP_COLUMNS if c not in zones.columns]
     if missing:
         raise ValueError(f"Zone lookup missing columns: {missing}")
@@ -194,8 +197,8 @@ def load_zone_lookup(path: Path | None = None) -> pd.DataFrame | None:
         columns={"LocationID": "location_id", "Borough": "borough", "Zone": "zone"}
     )[["location_id", "borough", "zone"]]
     zones["location_id"] = zones["location_id"].astype("int64")
-    zones["borough"] = zones["borough"].fillna("Unknown")
-    zones["zone"] = zones["zone"].fillna("Unknown")
+    for col in ("borough", "zone"):
+        zones[col] = zones[col].str.strip().replace("", "Unknown")
     return zones.drop_duplicates("location_id").reset_index(drop=True)
 
 

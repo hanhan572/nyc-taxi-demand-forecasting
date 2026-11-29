@@ -123,6 +123,20 @@ def test_borough_demand(demand):
     assert analytics.borough_demand(demand, None) is None
 
 
+def test_borough_keeps_outside_nyc_separate_from_unknown(demand, tmp_path):
+    from src.dashboard.data_loader import load_zone_lookup
+    path = tmp_path / "lookup.csv"
+    path.write_text(
+        "LocationID,Borough,Zone,service_zone\n"
+        '161,"Manhattan","Midtown Center","Yellow Zone"\n'
+        '237,"Unknown","N/A","N/A"\n'
+        '132,"N/A","Outside of NYC","N/A"\n'
+    )
+    out = analytics.borough_demand(demand, load_zone_lookup(path)).set_index("borough")
+    assert out.loc["N/A", "total_pickups"] == 40
+    assert out.loc["Unknown", "total_pickups"] == 20
+
+
 def test_borough_unknown_zone(demand):
     zones = pd.DataFrame({"location_id": [161], "borough": ["Manhattan"], "zone": ["a"]})
     out = analytics.borough_demand(demand, zones)

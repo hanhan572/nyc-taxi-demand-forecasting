@@ -187,6 +187,21 @@ def test_zone_lookup_and_labels(tmp_path):
     assert labels[999] == "999 - Unknown zone"
 
 
+def test_zone_lookup_keeps_literal_na_values(tmp_path):
+    """Rows copied verbatim from the official TLC taxi_zone_lookup.csv."""
+    path = tmp_path / "taxi_zone_lookup.csv"
+    path.write_text(
+        "LocationID,Borough,Zone,service_zone\n"
+        '264,"Unknown","N/A","N/A"\n'
+        '265,"N/A","Outside of NYC","N/A"\n'
+    )
+    zones = load_zone_lookup(path).set_index("location_id")
+    assert zones.loc[264, "borough"] == "Unknown"
+    assert zones.loc[265, "borough"] == "N/A"
+    assert zones.loc[265, "zone"] == "Outside of NYC"
+    assert zone_label_map([265], zones.reset_index())[265] == "265 - Outside of NYC (N/A)"
+
+
 def test_zone_lookup_missing_returns_none(tmp_path):
     assert load_zone_lookup(tmp_path / "nope.csv") is None
     assert zone_label_map([5], None) == {5: "5 - Unknown zone"}
