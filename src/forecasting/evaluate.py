@@ -110,15 +110,16 @@ def save_comparison_plot(output: pd.DataFrame, path, zone_id: int) -> None:
     from plotly.subplots import make_subplots
 
     figure = make_subplots(rows=2, cols=1, subplot_titles=["All modeled zones (sum)", f"Zone {zone_id} (selected from training)"])
+    colors = {"previous_day": "#E69F00", "previous_hour": "#56B4E9", "previous_week": "#CC79A7", "xgboost": "#009E73"}
     actual = output.drop_duplicates(["location_id", "forecast_hour"])
     for row, subset in ((1, actual), (2, actual.loc[actual.location_id == zone_id])):
         series = subset.groupby("forecast_hour").actual_demand.sum()
-        figure.add_trace(go.Scatter(x=series.index, y=series, name="actual", line={"color": "black", "width": 2}, showlegend=row == 1), row=row, col=1)
+        figure.add_trace(go.Scatter(x=series.index, y=series, name="actual", legendgroup="actual", line={"color": "black", "width": 2}, showlegend=row == 1), row=row, col=1)
         for name, predictions in output.groupby("model_name", sort=True):
             if row == 2:
                 predictions = predictions.loc[predictions.location_id == zone_id]
             series = predictions.groupby("forecast_hour").predicted_demand.sum()
-            figure.add_trace(go.Scatter(x=series.index, y=series, name=name, legendgroup=name, showlegend=row == 1), row=row, col=1)
+            figure.add_trace(go.Scatter(x=series.index, y=series, name=name, legendgroup=name, line={"color": colors[name], "width": 2 if name == "xgboost" else 1.2}, showlegend=row == 1), row=row, col=1)
     figure.update_layout(title="One-hour-ahead rolling backtest | NYC local time", height=800, template="plotly_white")
     figure.update_yaxes(title_text="Valid recorded pickups")
     figure.write_html(str(path), include_plotlyjs=True, full_html=True)
