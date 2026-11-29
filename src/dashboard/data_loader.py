@@ -1,21 +1,61 @@
 """Data loading for the Streamlit dashboard.
 
-The dashboard only depends on the shared hourly-demand contract:
+This module has no Streamlit imports so it can be tested and reused on its own.
 
-    location_id (int), hour (datetime), pickup_count (int)
+Shared hourly-demand contract (see data/README.md):
 
-Today the only implemented source is a small SYNTHETIC sample generated in
-code. It is NOT real NYC TLC data. When the PostgreSQL module is ready,
-implement ``_load_from_postgres`` and the rest of the dashboard should not
-need to change.
+    location_id (int), hour (datetime, NYC local, timezone-naive), pickup_count (int >= 0)
+
+Sources
+-------
+- "parquet": real processed NYC TLC data written by
+  src/transformation/clean_taxi_data.py or process_multiple_months.py.
+- "sample": small SYNTHETIC dataset for automated tests and demos only.
+  It is NOT real NYC TLC data and must always be labeled as such.
+- "postgres": placeholder until the database module is integrated.
 """
 
 from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 REQUIRED_COLUMNS = ["location_id", "hour", "pickup_count"]
+# Minimum columns read from the forecasting module's prediction exports
+# (src/forecasting/evaluate.py OUTPUT_COLUMNS on feature/xgboost-forecasting).
+FORECAST_COLUMNS = ["location_id", "forecast_hour", "predicted_demand", "model_name"]
+COMPARISON_COLUMNS = ["partition", "model_name", "n", "mae", "rmse"]
+ZONE_LOOKUP_COLUMNS = ["LocationID", "Borough", "Zone"]
+
+DEFAULT_DATA_DIR = Path("data")
+DEFAULT_DEMAND_FILENAME = "hourly_demand_2025-01.parquet"
+ZONE_LOOKUP_RELATIVE = Path("raw") / "taxi_zone_lookup.csv"
+# Forecasting module writes one directory per run, e.g.
+# artifacts/forecasting/january_2025/{future_forecasts,backtest_predictions}.parquet
+DEFAULT_FORECAST_DIR = Path("artifacts") / "forecasting"
+FUTURE_FORECAST_FILE = "future_forecasts.parquet"
+BACKTEST_FILE = "backtest_predictions.parquet"
+COMPARISON_FILE = "model_comparison.csv"
+
+_DEMAND_FILE_PATTERN = re.compile(
+    r"^hourly_demand_\d{4}-\d{2}(_to_\d{4}-\d{2})?\.parquet$"
+)
+
+REGENERATE_INSTRUCTIONS = """\
+Generate the processed data with the existing pipeline scripts (repository root):
+
+  # single month (default dashboard input)
+  python src/ingestion/download_data.py --year 2025 --month 1
+  python src/transformation/clean_taxi_data.py --year 2025 --month 1
+
+  # optional combined multi-month file
+  python src/ingestion/download_multiple_months.py --year 2025 --months 1 2 3
+  python src/transformation/process_multiple_months.py --year 2025 --months 1 2 3
+"""
 
 SAMPLE_DATA_LABEL = (
     "SAMPLE DATA: synthetic values generated in code for development only. "
@@ -33,12 +73,272 @@ SAMPLE_ZONES = {
 _SAMPLE_SCALE = {132: 180, 161: 260, 237: 140}
 
 
+class DataNotFoundError(FileNotFoundError):
+    """Raised when an expected data file does not exist."""
+
+
+class EmptyDataError(ValueError):
+    """Raised when a data file exists but contains no rows."""
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+
+def get_data_dir() -> Path:
+    """Data directory, overridable with DASHBOARD_DATA_DIR (used in Docker)."""
+    return Path(os.getenv("DASHBOARD_DATA_DIR", str(DEFAULT_DATA_DIR)))
+
+
+def get_forecast_dir() -> Path:
+    """Forecast artifact directory, overridable with DASHBOARD_FORECAST_DIR."""
+    return Path(os.getenv("DASHBOARD_FORECAST_DIR", str(DEFAULT_FORECAST_DIR)))
+
+
+def list_demand_files(data_dir: Path | None = None) -> list[Path]:
+    """Return processed hourly-demand Parquet files, default month first."""
+    processed = Path(data_dir or get_data_dir()) / "processed"
+    if not processed.is_dir():
+        return []
+    files = [
+        p for p in processed.iterdir()
+        if p.is_file() and _DEMAND_FILE_PATTERN.match(p.name)
+    ]
+    # Default file first, then the rest alphabetically.
+    return sorted(files, key=lambda p: (p.name != DEFAULT_DEMAND_FILENAME, p.name))
+
+
+def file_signature(path: Path) -> tuple[str, float, int]:
+    """Cache key that changes when the file is regenerated."""
+    stat = Path(path).stat()
+    return (str(Path(path).resolve()), stat.st_mtime, stat.st_size)
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+
+def validate_demand(df: pd.DataFrame, allow_empty: bool = False) -> pd.DataFrame:
+    """Check the shared data contract and return a clean, sorted copy."""
+    missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required columns: {missing}")
+
+    if df.empty:
+        if allow_empty:
+            return df[REQUIRED_COLUMNS].copy()
+        raise EmptyDataError("Demand data contains no rows")
+
+    if df[REQUIRED_COLUMNS].isnull().any().any():
+        raise ValueError("Demand data contains null values")
+
+    if not pd.api.types.is_datetime64_any_dtype(df["hour"]):
+        raise TypeError("Column 'hour' must be a datetime type")
+
+    if getattr(df["hour"].dt, "tz", None) is not None:
+        raise TypeError("Column 'hour' must be timezone-naive (NYC local time)")
+
+    for col in ("location_id", "pickup_count"):
+        if not pd.api.types.is_integer_dtype(df[col]):
+            raise TypeError(f"Column '{col}' must be an integer type")
+
+    if (df["location_id"] <= 0).any():
+        raise ValueError("location_id must be positive")
+
+    if (df["pickup_count"] < 0).any():
+        raise ValueError("pickup_count must be non-negative")
+
+    if (df["hour"] != df["hour"].dt.floor("h")).any():
+        raise ValueError("Column 'hour' must be aligned to whole hours")
+
+    if df.duplicated(subset=["location_id", "hour"]).any():
+        raise ValueError("Duplicate (location_id, hour) keys found")
+
+    out = df[REQUIRED_COLUMNS].copy()
+    out["location_id"] = out["location_id"].astype("int64")
+    out["pickup_count"] = out["pickup_count"].astype("int64")
+    out["hour"] = out["hour"].astype("datetime64[ns]")
+    return out.sort_values(["location_id", "hour"]).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Real data
+# ---------------------------------------------------------------------------
+
+
+def load_demand_parquet(path: Path) -> pd.DataFrame:
+    """Load and validate a processed hourly-demand Parquet file."""
+    path = Path(path)
+    if not path.is_file():
+        raise DataNotFoundError(
+            f"Demand file not found: {path}\n\n{REGENERATE_INSTRUCTIONS}"
+        )
+    df = pd.read_parquet(path, columns=None)
+    if df.empty:
+        raise EmptyDataError(f"Demand file has no rows: {path}")
+    return validate_demand(df)
+
+
+def load_zone_lookup(path: Path | None = None) -> pd.DataFrame | None:
+    """Load TLC zone names/boroughs; return None if the file is unavailable."""
+    path = Path(path) if path else get_data_dir() / ZONE_LOOKUP_RELATIVE
+    if not path.is_file():
+        return None
+    zones = pd.read_csv(path)
+    missing = [c for c in ZONE_LOOKUP_COLUMNS if c not in zones.columns]
+    if missing:
+        raise ValueError(f"Zone lookup missing columns: {missing}")
+    zones = zones.rename(
+        columns={"LocationID": "location_id", "Borough": "borough", "Zone": "zone"}
+    )[["location_id", "borough", "zone"]]
+    zones["location_id"] = zones["location_id"].astype("int64")
+    zones["borough"] = zones["borough"].fillna("Unknown")
+    zones["zone"] = zones["zone"].fillna("Unknown")
+    return zones.drop_duplicates("location_id").reset_index(drop=True)
+
+
+def zone_label_map(
+    location_ids, zones: pd.DataFrame | None
+) -> dict[int, str]:
+    """Human-readable labels such as '161 - Midtown Center (Manhattan)'."""
+    lookup = {}
+    if zones is not None:
+        lookup = {
+            int(r.location_id): f"{r.zone} ({r.borough})"
+            for r in zones.itertuples(index=False)
+        }
+    return {
+        int(z): f"{int(z)} - {lookup.get(int(z), 'Unknown zone')}"
+        for z in location_ids
+    }
+
+
+# ---------------------------------------------------------------------------
+# Forecasts (optional, read-only model output files)
+# ---------------------------------------------------------------------------
+
+
+def _check_hours(series: pd.Series, name: str) -> None:
+    if not pd.api.types.is_datetime64_any_dtype(series):
+        raise TypeError(f"Column '{name}' must be a datetime type")
+    if getattr(series.dt, "tz", None) is not None:
+        raise TypeError(f"Column '{name}' must be timezone-naive (NYC local time)")
+    if (series != series.dt.floor("h")).any():
+        raise ValueError(f"Column '{name}' must be aligned to whole hours")
+
+
+def _check_non_negative(values: pd.Series, name: str) -> pd.Series:
+    numbers = pd.to_numeric(values, errors="coerce").astype("float64")
+    if numbers.isnull().any() or not np.isfinite(numbers).all() or (numbers < 0).any():
+        raise ValueError(f"{name} must be finite and non-negative")
+    return numbers
+
+
+def validate_forecasts(df: pd.DataFrame, require_actuals: bool = False) -> pd.DataFrame:
+    """Validate prediction exports (future forecasts or backtests).
+
+    Never fills, shifts, or alters predicted values; invalid files are rejected.
+    """
+    required = FORECAST_COLUMNS + (["actual_demand"] if require_actuals else [])
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"Forecast data missing columns: {missing}")
+    if df.empty:
+        raise EmptyDataError("Forecast data contains no rows")
+    if df[FORECAST_COLUMNS].isnull().any().any():
+        raise ValueError("Forecast data contains null values")
+    if not pd.api.types.is_integer_dtype(df["location_id"]) or (df["location_id"] <= 0).any():
+        raise ValueError("location_id must contain positive integers")
+    _check_hours(df["forecast_hour"], "forecast_hour")
+
+    out = df.copy()
+    out["predicted_demand"] = _check_non_negative(df["predicted_demand"], "predicted_demand")
+    if require_actuals:
+        out["actual_demand"] = _check_non_negative(df["actual_demand"], "actual_demand")
+    out["location_id"] = out["location_id"].astype("int64")
+    out["forecast_hour"] = out["forecast_hour"].astype("datetime64[ns]")
+    out["model_name"] = out["model_name"].astype(str)
+
+    key = ["location_id", "forecast_hour", "model_name"] + (
+        ["run_id"] if "run_id" in out.columns else []
+    )
+    if out.duplicated(subset=key).any():
+        raise ValueError("Duplicate forecast keys found")
+    return out.sort_values(["model_name", "location_id", "forecast_hour"]).reset_index(drop=True)
+
+
+def validate_model_comparison(df: pd.DataFrame) -> pd.DataFrame:
+    """Validate model_comparison.csv (partition, model_name, n, mae, rmse)."""
+    missing = [c for c in COMPARISON_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(f"Model comparison missing columns: {missing}")
+    if df.empty:
+        raise EmptyDataError("Model comparison contains no rows")
+    out = df[COMPARISON_COLUMNS].copy()
+    for col in ("mae", "rmse", "n"):
+        out[col] = _check_non_negative(out[col], col)
+    out["n"] = out["n"].astype("int64")
+    return out
+
+
+def list_forecast_runs(base: Path | None = None) -> list[Path]:
+    """Run directories (base itself or its subdirectories) with future forecasts."""
+    base = Path(base or get_forecast_dir())
+    if not base.is_dir():
+        return []
+    candidates = [base] + sorted(p for p in base.iterdir() if p.is_dir())
+    return [p for p in candidates if (p / FUTURE_FORECAST_FILE).is_file()]
+
+
+def load_forecast_run(run_dir: Path) -> dict:
+    """Load one forecasting run. Future forecasts are required; the rest optional.
+
+    Returns {"future": df, "backtest": df|None, "comparison": df|None, "run_id": str|None}.
+    """
+    run_dir = Path(run_dir)
+    future_path = run_dir / FUTURE_FORECAST_FILE
+    if not future_path.is_file():
+        raise DataNotFoundError(f"No {FUTURE_FORECAST_FILE} in {run_dir}")
+    future = validate_forecasts(pd.read_parquet(future_path))
+
+    backtest = None
+    if (run_dir / BACKTEST_FILE).is_file():
+        backtest = validate_forecasts(pd.read_parquet(run_dir / BACKTEST_FILE), require_actuals=True)
+
+    comparison = None
+    if (run_dir / COMPARISON_FILE).is_file():
+        comparison = validate_model_comparison(pd.read_csv(run_dir / COMPARISON_FILE))
+
+    run_ids = future["run_id"].unique().tolist() if "run_id" in future.columns else []
+    return {
+        "future": future,
+        "backtest": backtest,
+        "comparison": comparison,
+        "run_id": run_ids[0] if len(run_ids) == 1 else None,
+    }
+
+
+def load_forecasts(path: Path | None = None) -> pd.DataFrame | None:
+    """Return validated future forecasts from one file, or None if absent."""
+    path = Path(path) if path else get_forecast_dir() / FUTURE_FORECAST_FILE
+    if not path.is_file():
+        return None
+    return validate_forecasts(pd.read_parquet(path))
+
+
+# ---------------------------------------------------------------------------
+# Synthetic sample (tests / demos only)
+# ---------------------------------------------------------------------------
+
+
 def load_sample_demand(
     start: str = "2025-01-06",
     days: int = 3,
     seed: int = 706,
 ) -> pd.DataFrame:
-    """Return a small, deterministic synthetic hourly-demand dataset."""
+    """Return a small, deterministic SYNTHETIC hourly-demand dataset."""
     rng = np.random.default_rng(seed)
     hours = pd.date_range(start=start, periods=days * 24, freq="h")
     hour_of_day = hours.hour.to_numpy()
@@ -73,12 +373,16 @@ def _load_from_postgres() -> pd.DataFrame:
     """Placeholder for the database integration (not implemented yet)."""
     raise NotImplementedError(
         "PostgreSQL loading is not implemented yet. "
-        "Use source='sample' until the database module is ready."
+        "Use source='parquet' until the database module is integrated."
     )
 
 
-def load_hourly_demand(source: str = "sample") -> pd.DataFrame:
+def load_hourly_demand(source: str = "parquet", path: Path | None = None) -> pd.DataFrame:
     """Load hourly demand from the requested source."""
+    if source == "parquet":
+        return load_demand_parquet(
+            Path(path) if path else get_data_dir() / "processed" / DEFAULT_DEMAND_FILENAME
+        )
     if source == "sample":
         return load_sample_demand()
     if source == "postgres":
@@ -86,33 +390,8 @@ def load_hourly_demand(source: str = "sample") -> pd.DataFrame:
     raise ValueError(f"Unknown data source: {source!r}")
 
 
-def validate_demand(df: pd.DataFrame) -> pd.DataFrame:
-    """Check the shared data contract and return a sorted copy."""
-    missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
-    if missing:
-        raise ValueError(f"Missing required columns: {missing}")
-
-    if df[REQUIRED_COLUMNS].isnull().any().any():
-        raise ValueError("Demand data contains null values")
-
-    if not pd.api.types.is_datetime64_any_dtype(df["hour"]):
-        raise TypeError("Column 'hour' must be a datetime type")
-
-    if (df["pickup_count"] < 0).any():
-        raise ValueError("pickup_count must be non-negative")
-
-    if df.duplicated(subset=["location_id", "hour"]).any():
-        raise ValueError("Duplicate (location_id, hour) keys found")
-
-    return (
-        df[REQUIRED_COLUMNS]
-        .sort_values(["location_id", "hour"])
-        .reset_index(drop=True)
-    )
-
-
 def summarize_zone(df: pd.DataFrame, location_id: int) -> dict:
-    """Return simple summary statistics for one zone."""
+    """Return simple summary statistics for one zone (Week 1 helper)."""
     zone = df[df["location_id"] == location_id]
     if zone.empty:
         raise ValueError(f"No data for location_id={location_id}")
