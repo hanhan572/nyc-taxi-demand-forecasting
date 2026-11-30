@@ -1,18 +1,31 @@
-# Streamlit dashboard image (initial version: sample data only, no DB/API keys).
+# Streamlit dashboard image.
+# Data and model output are NOT baked into the image; mount them at runtime:
+#   docker run --rm -p 8501:8501 \
+#     -v "$PWD/data:/app/data:ro" \
+#     -v "$PWD/artifacts/forecasting:/app/artifacts/forecasting:ro" \
+#     nyc-taxi-dashboard
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    DASHBOARD_DATA_DIR=/app/data \
+    DASHBOARD_FORECAST_DIR=/app/artifacts/forecasting \
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
 WORKDIR /app
 
 COPY requirements-dashboard.txt .
 RUN pip install -r requirements-dashboard.txt
 
+# Only the code the dashboard needs. The assistant module is read-only and
+# used for its offline mock-tool preview; no API key is required.
 COPY src/dashboard ./src/dashboard
+COPY src/assistant ./src/assistant
 
-RUN useradd --create-home appuser
+RUN useradd --create-home appuser \
+    && mkdir -p /app/data /app/artifacts/forecasting \
+    && chown -R appuser /app/data /app/artifacts
 USER appuser
 
 EXPOSE 8501

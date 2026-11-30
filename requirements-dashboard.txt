@@ -1,5 +1,7 @@
 # Minimal runtime dependencies for the Streamlit dashboard Docker image.
 # The full project environment is still requirements.txt.
+# altair is used for charts; it is installed as a dependency of streamlit.
 streamlit>=1.40
 pandas>=2.0
 numpy>=1.26
+pyarrow>=14

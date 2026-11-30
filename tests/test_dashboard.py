@@ -1,4 +1,8 @@
-"""Tests for the Streamlit dashboard (no database or API keys needed)."""
+"""Tests for the Streamlit dashboard (no database, network, or API keys needed).
+
+App tests run against tiny SYNTHETIC fixtures written to tmp_path in the same
+file layout the real pipeline produces.
+"""
 
 from pathlib import Path
 
@@ -12,8 +16,12 @@ from src.dashboard.data_loader import (
     summarize_zone,
     validate_demand,
 )
+from src.dashboard.fixtures import write_fixture, write_forecast_fixture
 
 APP_PATH = Path(__file__).resolve().parents[1] / "src" / "dashboard" / "app.py"
+
+
+# --- Week 1 tests (sample data + helpers) ---------------------------------
 
 
 def test_sample_data_matches_contract():
@@ -40,6 +48,11 @@ def test_postgres_not_implemented_yet():
         load_hourly_demand("postgres")
 
 
+def test_unknown_source_rejected():
+    with pytest.raises(ValueError):
+        load_hourly_demand("csv")
+
+
 def test_summarize_zone():
     df = pd.DataFrame(
         {
@@ -56,9 +69,138 @@ def test_summarize_zone():
     assert summary["peak_hour"] == pd.Timestamp("2025-01-01 09:00")
 
 
-def test_app_runs_without_errors():
-    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+# --- App tests -------------------------------------------------------------
+
+
+@pytest.fixture
+def forecast_dir(tmp_path, monkeypatch):
+    """Empty forecast dir so local artifacts/ never leak into tests."""
+    path = tmp_path / "forecasting"
+    path.mkdir()
+    monkeypatch.setenv("DASHBOARD_FORECAST_DIR", str(path))
+    return path
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch, forecast_dir):
+    path = tmp_path / "data"
+    write_fixture(path)
+    monkeypatch.setenv("DASHBOARD_DATA_DIR", str(path))
+    return path
+
+
+def run_app() -> AppTest:
+    return AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+
+
+def test_app_renders_all_sections(data_dir):
+    at = run_app()
     assert not at.exception
+    assert not at.error
     assert at.title[0].value == "NYC Taxi Demand Forecasting"
-    assert len(at.sidebar.selectbox) == 1
-    assert "coming soon" in at.info[0].value
+    assert [t.label for t in at.tabs] == [
+        "Overview", "Historical Demand", "Zone Comparison",
+        "Time Patterns", "Forecast", "Assistant",
+    ]
+    labels = [m.label for m in at.metric]
+    assert "Total pickups" in labels and "Unique taxi zones" in labels
+
+
+def test_app_kpis_match_fixture(data_dir):
+    at = run_app()
+    expected = load_hourly_demand("sample")["pickup_count"].sum()
+    total = next(m for m in at.metric if m.label == "Total pickups")
+    assert total.value == f"{expected:,}"
+    zones = next(m for m in at.metric if m.label == "Unique taxi zones")
+    assert zones.value == "3"
+
+
+def test_app_default_zones_and_labels(data_dir):
+    at = run_app()
+    ms = at.sidebar.multiselect[0]
+    assert len(ms.value) == 3
+    assert "161 - Midtown Center (Manhattan)" in ms.options
+
+
+def test_app_empty_zone_selection_is_handled(data_dir):
+    at = run_app()
+    at.sidebar.multiselect[0].set_value([]).run()
+    assert not at.exception
+    assert any("Select at least one taxi zone" in i.value for i in at.info)
+
+
+def test_app_hourly_granularity(data_dir):
+    at = run_app()
+    at.sidebar.radio[0].set_value("hour").run()
+    assert not at.exception
+
+
+def test_app_missing_data_shows_instructions(tmp_path, monkeypatch, forecast_dir):
+    monkeypatch.setenv("DASHBOARD_DATA_DIR", str(tmp_path / "empty"))
+    at = run_app()
+    assert not at.exception
+    assert "No processed demand data found" in at.error[0].value
+    assert "clean_taxi_data.py" in at.code[0].value
+    assert len(at.tabs) == 0
+
+
+def test_app_missing_zone_lookup_still_works(data_dir):
+    (data_dir / "raw" / "taxi_zone_lookup.csv").unlink()
+    at = run_app()
+    assert not at.exception
+    assert any("Borough analysis needs the zone lookup" in i.value for i in at.info)
+
+
+def test_app_forecast_unavailable_message(data_dir):
+    at = run_app()
+    assert any("Forecasts unavailable" in i.value for i in at.info)
+    assert any("src.forecasting.train" in c.value for c in at.code)
+
+
+def test_app_shows_forecast_run(data_dir, forecast_dir):
+    write_forecast_fixture(forecast_dir / "january_2025")
+    at = run_app()
+    assert not at.exception
+    assert not at.error
+    assert not any("Forecasts unavailable" in i.value for i in at.info)
+    subheaders = [h.value for h in at.subheader]
+    assert "Model performance" in subheaders
+    assert "Holdout backtest: actual vs predicted" in subheaders
+    assert "Forecast after the data cutoff" in subheaders
+    metrics = next(d.value for d in at.dataframe if "test_mae" in d.value.columns)
+    assert metrics["model_name"].tolist() == ["xgboost", "previous_week"]
+    assert any("Dashed = model forecast" in c.value for c in at.caption)
+
+
+def test_app_rejects_invalid_forecast(data_dir, forecast_dir):
+    run = forecast_dir / "bad_run"
+    run.mkdir()
+    pd.DataFrame({
+        "location_id": [161],
+        "forecast_hour": pd.to_datetime(["2025-01-09 00:00"]),
+        "predicted_demand": [-5.0],
+        "model_name": ["xgboost"],
+    }).to_parquet(run / "future_forecasts.parquet", index=False)
+    at = run_app()
+    assert not at.exception
+    assert any("is invalid and was not displayed" in e.value for e in at.error)
+
+
+def test_app_forecast_zone_not_in_run(data_dir, forecast_dir):
+    run = forecast_dir / "other_zones"
+    run.mkdir()
+    pd.DataFrame({
+        "location_id": [1],
+        "forecast_hour": pd.to_datetime(["2025-01-09 00:00"]),
+        "predicted_demand": [5.0],
+        "model_name": ["xgboost"],
+    }).to_parquet(run / "future_forecasts.parquet", index=False)
+    at = run_app()
+    assert not at.exception
+    assert any("no predictions for the zones selected" in w.value for w in at.warning)
+
+
+def test_app_assistant_section_is_labeled(data_dir):
+    at = run_app()
+    assert any("not connected" in i.value for i in at.info)
+    assert any("MOCK values" in w.value for w in at.warning)
