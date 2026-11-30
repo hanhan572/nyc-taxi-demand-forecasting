@@ -49,3 +49,25 @@ SELECT CASE WHEN EXTRACT(ISODOW FROM pickup_date) IN (6, 7)
 FROM daily_demand
 GROUP BY day_type
 ORDER BY day_type;
+
+
+-- 5. Peak citywide pickup hours (local timestamp), with observed-zone coverage.
+SELECT d.hour AS pickup_hour,
+       SUM(d.pickup_count) AS total_pickups,
+       COUNT(*) AS observed_zones
+FROM public.hourly_demand AS d
+GROUP BY d.hour
+ORDER BY total_pickups DESC, pickup_hour
+LIMIT 10;
+
+-- 6. Monthly trends. Daily averages account for different observed month lengths.
+-- These remain descriptive: missing days/zone-hours and seasonal effects matter.
+SELECT DATE_TRUNC('month', d.hour)::DATE AS pickup_month,
+       SUM(d.pickup_count) AS total_pickups,
+       COUNT(DISTINCT d.hour::DATE) AS observed_days,
+       COUNT(*) AS observed_zone_hours,
+       ROUND(SUM(d.pickup_count)::NUMERIC / COUNT(DISTINCT d.hour::DATE), 2)
+           AS avg_pickups_per_observed_day
+FROM public.hourly_demand AS d
+GROUP BY pickup_month
+ORDER BY pickup_month;
