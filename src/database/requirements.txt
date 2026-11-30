@@ -1,0 +1,6 @@
+# Isolated Week 2 database environment, Python 3.11.
+polars==2.2.0
+psycopg2-binary==2.9.13
+pytest==9.2.0
+# Used by the existing team's multi-month validation code.
+numpy==2.4.6
