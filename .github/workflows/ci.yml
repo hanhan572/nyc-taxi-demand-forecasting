@@ -19,9 +19,9 @@ jobs:
       OPENAI_API_KEY: ""
       DATABASE_URL: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -31,14 +31,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Syntax check (fails on any syntax error under src/ and tests/)
-        run: python -m compileall -q src tests
+      - name: Syntax check (fails on any syntax error under src/, tests/, dags/)
+        run: python -m compileall -q src tests dags
 
       - name: Import check for dashboard modules
-        run: python -c "import src.dashboard.data_loader as d; df = d.load_hourly_demand('sample'); print(df.shape)"
+        run: |
+          python -c "import src.dashboard.data_loader, src.dashboard.analytics, src.dashboard.fixtures, src.dashboard.smoke_check; print('dashboard modules import OK')"
 
       - name: Run tests
         run: python -m pytest -v
+
+      - name: Dashboard smoke check (all sections, synthetic fixture)
+        run: python -m src.dashboard.smoke_check
 
   docker:
     name: Docker build and smoke test
@@ -46,14 +50,28 @@ jobs:
     needs: test
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Build image
         run: docker build -t nyc-taxi-dashboard:ci .
 
-      - name: Run container and check health endpoint
+      - name: Render all dashboard sections inside the image
+        run: docker run --rm nyc-taxi-dashboard:ci python -m src.dashboard.smoke_check
+
+      - name: Create small synthetic fixtures for the running container
         run: |
-          docker run -d --name dashboard -p 8501:8501 nyc-taxi-dashboard:ci
+          mkdir -p "$RUNNER_TEMP/fixtures"
+          chmod 777 "$RUNNER_TEMP/fixtures"
+          docker run --rm -v "$RUNNER_TEMP/fixtures:/out" nyc-taxi-dashboard:ci python -c \
+            "from pathlib import Path; from src.dashboard.fixtures import write_fixture, write_forecast_fixture; write_fixture(Path('/out/data')); write_forecast_fixture(Path('/out/forecasting/fixture_run'))"
+          ls -R "$RUNNER_TEMP/fixtures"
+
+      - name: Run container with mounted data and check health endpoint
+        run: |
+          docker run -d --name dashboard -p 8501:8501 \
+            -v "$RUNNER_TEMP/fixtures/data:/app/data:ro" \
+            -v "$RUNNER_TEMP/fixtures/forecasting:/app/artifacts/forecasting:ro" \
+            nyc-taxi-dashboard:ci
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8501/_stcore/health; then
               echo " -> dashboard is healthy"; exit 0
@@ -61,6 +79,10 @@ jobs:
             sleep 2
           done
           echo "Dashboard did not become healthy"; docker logs dashboard; exit 1
+
+      - name: Show container logs
+        if: always()
+        run: docker logs dashboard || true
 
       - name: Stop container
         if: always()

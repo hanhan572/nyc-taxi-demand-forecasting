@@ -1,4 +1,4 @@
-"""Deterministic taxi forecast query tools (synthetic demo data only)."""
+"""Week 1 synthetic example tools. Use queries.py for real data lookups."""
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
