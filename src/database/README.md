@@ -1,13 +1,22 @@
-# PostgreSQL database foundation
+# PostgreSQL database module
 
 This module stores the aggregated taxi data produced by the ingestion and Polars
-transformation modules. It provides four tables, an ERD, four analytical queries,
-and SQL integration tests. It does not load raw trip records or train models.
+transformation modules. It provides four tables, an ERD, a validated Parquet/CSV
+loader, six analytical queries, and offline plus PostgreSQL integration tests.
+It does not load raw trip records or train models.
+
+**Week 2:** see the [implementation and run guide](../../docs/database_implementation.md)
+for actual January–March loading results, repeat-load verification, test commands,
+and the saved SQL outputs. The Week 1 schema and historical verification below
+are preserved.
 
 ## Files
 
 - `sql/schema.sql`: transactional, repeatable initialization.
-- `sql/queries.sql`: zone rankings, hourly patterns, borough totals, and weekday/weekend comparisons.
+- `sql/queries.sql`: zone rankings, hourly patterns, borough totals, weekday/weekend comparisons, peak hours, and monthly trends.
+- `src/database/load_data.py`: validated, transactional, idempotent aggregate loader.
+- `tests/test_database_loader.py`: offline input-validation tests.
+- `tests/test_database_integration.py`: opt-in PostgreSQL loading and analysis tests.
 - `sql/test_data.sql`: explicitly synthetic fixtures for a dedicated test database.
 - `tests/test_database.sql`: SQL assertions and expected constraint failures; test mutations roll back.
 - [ERD](../../docs/erd.md): table columns, keys, and relationships.
@@ -102,7 +111,8 @@ SET pickup_count = EXCLUDED.pickup_count;
 separately to the driver. Do not add new counts to old counts when replaying the
 same batch. Upserting does not remove stale keys if a recomputed month has fewer
 rows; a future full-month loader should replace that month atomically in a
-transaction. The Parquet loader is not implemented in this foundation.
+transaction. The Week 2 loader implements this upsert policy and intentionally
+does not delete omitted keys. See the [loader guide](../../docs/database_implementation.md).
 
 `model_metrics` stores one model name, one training/evaluation window, MAE, RMSE,
 and the number of evaluated zone-hours per run. Windows are `[start, end)` and
@@ -136,7 +146,7 @@ exist. Consumers should select a specific model run to avoid mixing versions.
 - `CREATE TABLE IF NOT EXISTS` supports repeated initialization, not schema
   migration. It will not update a table created with an older definition.
 
-## Verification
+## Week 1 verification (historical)
 
 Verified on November 22, 2026 using PostgreSQL 16.16 (ARM64) in a temporary
 `postgres:16-alpine` container with networking disabled:

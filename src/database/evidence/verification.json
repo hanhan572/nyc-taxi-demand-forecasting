@@ -1,0 +1,494 @@
+{
+  "verified_at_utc": "2026-11-30T03:40:59.308907+00:00",
+  "implementation_commit": "d7f35f763c12abddf8cf8e544199762a68ef3acb",
+  "upstream_main": "1edaefc",
+  "python_version": "3.11.17",
+  "sources": [
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-01.parquet",
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-02.parquet",
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-03.parquet",
+    "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
+  ],
+  "load_reports": {
+    "january": {
+      "verified_input_rows": 96989,
+      "verified_input_pickups": 3475080,
+      "database_demand_rows": 96989,
+      "database_total_pickups": 3475080,
+      "database_zone_rows": 265,
+      "zones_inserted_or_updated": 265,
+      "demand_inserted_or_updated": 96989,
+      "input_files": {
+        "hourly": {
+          "name": "hourly_demand_2025-01.parquet",
+          "bytes": 139965,
+          "sha256": "b65946f13467800c25720115cae23b2f4707652fc55a9addf71dcc3b5995e63e"
+        },
+        "zones": {
+          "name": "taxi_zone_lookup.csv",
+          "bytes": 12331,
+          "sha256": "1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed"
+        }
+      },
+      "input_zone_rows": 265,
+      "input_hour_min": "2025-01-01T00:00:00",
+      "input_hour_max": "2025-01-31T23:00:00",
+      "postgres_server_version": 160016,
+      "elapsed_seconds": 1.04
+    },
+    "combined": {
+      "verified_input_rows": 321886,
+      "verified_input_pickups": 11197642,
+      "database_demand_rows": 321886,
+      "database_total_pickups": 11197642,
+      "database_zone_rows": 265,
+      "zones_inserted_or_updated": 0,
+      "demand_inserted_or_updated": 224897,
+      "input_files": {
+        "hourly": {
+          "name": "hourly_demand_2025-01_to_2025-03.parquet",
+          "bytes": 441839,
+          "sha256": "1af3d9e3096a166cc42be3b35cc154fe3266c058df497c1e8d672a270c129339"
+        },
+        "zones": {
+          "name": "taxi_zone_lookup.csv",
+          "bytes": 12331,
+          "sha256": "1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed"
+        }
+      },
+      "input_zone_rows": 265,
+      "input_hour_min": "2025-01-01T00:00:00",
+      "input_hour_max": "2025-03-31T23:00:00",
+      "postgres_server_version": 160016,
+      "elapsed_seconds": 2.914
+    },
+    "replay": {
+      "verified_input_rows": 321886,
+      "verified_input_pickups": 11197642,
+      "database_demand_rows": 321886,
+      "database_total_pickups": 11197642,
+      "database_zone_rows": 265,
+      "zones_inserted_or_updated": 0,
+      "demand_inserted_or_updated": 0,
+      "input_files": {
+        "hourly": {
+          "name": "hourly_demand_2025-01_to_2025-03.parquet",
+          "bytes": 441839,
+          "sha256": "1af3d9e3096a166cc42be3b35cc154fe3266c058df497c1e8d672a270c129339"
+        },
+        "zones": {
+          "name": "taxi_zone_lookup.csv",
+          "bytes": 12331,
+          "sha256": "1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed"
+        }
+      },
+      "input_zone_rows": 265,
+      "input_hour_min": "2025-01-01T00:00:00",
+      "input_hour_max": "2025-03-31T23:00:00",
+      "postgres_server_version": 160016,
+      "elapsed_seconds": 1.553
+    }
+  },
+  "real_database_model_runs": 0,
+  "real_database_forecasts": 0,
+  "observed_zones": 261,
+  "tests": {
+    "offline": 27,
+    "postgres_integration": 6,
+    "full_repository": 104,
+    "sql_assertions": 14,
+    "expected_sql_constraint_rejections": 21
+  },
+  "analyses": [
+    {
+      "query_number": 1,
+      "columns": [
+        "location_id",
+        "borough",
+        "zone",
+        "total_pickups",
+        "observed_zone_hours"
+      ],
+      "rows": [
+        {
+          "location_id": 161,
+          "borough": "Manhattan",
+          "zone": "Midtown Center",
+          "total_pickups": "513556",
+          "observed_zone_hours": 2159
+        },
+        {
+          "location_id": 237,
+          "borough": "Manhattan",
+          "zone": "Upper East Side South",
+          "total_pickups": "491954",
+          "observed_zone_hours": 2150
+        },
+        {
+          "location_id": 236,
+          "borough": "Manhattan",
+          "zone": "Upper East Side North",
+          "total_pickups": "456753",
+          "observed_zone_hours": 2123
+        },
+        {
+          "location_id": 132,
+          "borough": "Queens",
+          "zone": "JFK Airport",
+          "total_pickups": "433500",
+          "observed_zone_hours": 2157
+        },
+        {
+          "location_id": 230,
+          "borough": "Manhattan",
+          "zone": "Times Sq/Theatre District",
+          "total_pickups": "377211",
+          "observed_zone_hours": 2158
+        },
+        {
+          "location_id": 186,
+          "borough": "Manhattan",
+          "zone": "Penn Station/Madison Sq West",
+          "total_pickups": "365693",
+          "observed_zone_hours": 2159
+        },
+        {
+          "location_id": 162,
+          "borough": "Manhattan",
+          "zone": "Midtown East",
+          "total_pickups": "360555",
+          "observed_zone_hours": 2156
+        },
+        {
+          "location_id": 142,
+          "borough": "Manhattan",
+          "zone": "Lincoln Square East",
+          "total_pickups": "332379",
+          "observed_zone_hours": 2144
+        },
+        {
+          "location_id": 234,
+          "borough": "Manhattan",
+          "zone": "Union Sq",
+          "total_pickups": "312837",
+          "observed_zone_hours": 2150
+        },
+        {
+          "location_id": 170,
+          "borough": "Manhattan",
+          "zone": "Murray Hill",
+          "total_pickups": "303482",
+          "observed_zone_hours": 2154
+        }
+      ]
+    },
+    {
+      "query_number": 2,
+      "columns": [
+        "hour_of_day",
+        "total_pickups",
+        "observed_zone_hours"
+      ],
+      "rows": [
+        {
+          "hour_of_day": 0,
+          "total_pickups": "336479",
+          "observed_zone_hours": 12192
+        },
+        {
+          "hour_of_day": 1,
+          "total_pickups": "223665",
+          "observed_zone_hours": 9980
+        },
+        {
+          "hour_of_day": 2,
+          "total_pickups": "144315",
+          "observed_zone_hours": 8297
+        },
+        {
+          "hour_of_day": 3,
+          "total_pickups": "101255",
+          "observed_zone_hours": 8435
+        },
+        {
+          "hour_of_day": 4,
+          "total_pickups": "76260",
+          "observed_zone_hours": 10686
+        },
+        {
+          "hour_of_day": 5,
+          "total_pickups": "80255",
+          "observed_zone_hours": 12429
+        },
+        {
+          "hour_of_day": 6,
+          "total_pickups": "161992",
+          "observed_zone_hours": 14941
+        },
+        {
+          "hour_of_day": 7,
+          "total_pickups": "316806",
+          "observed_zone_hours": 16110
+        },
+        {
+          "hour_of_day": 8,
+          "total_pickups": "439433",
+          "observed_zone_hours": 16267
+        },
+        {
+          "hour_of_day": 9,
+          "total_pickups": "452407",
+          "observed_zone_hours": 15188
+        },
+        {
+          "hour_of_day": 10,
+          "total_pickups": "464297",
+          "observed_zone_hours": 14282
+        },
+        {
+          "hour_of_day": 11,
+          "total_pickups": "496832",
+          "observed_zone_hours": 14170
+        },
+        {
+          "hour_of_day": 12,
+          "total_pickups": "543502",
+          "observed_zone_hours": 14322
+        },
+        {
+          "hour_of_day": 13,
+          "total_pickups": "573947",
+          "observed_zone_hours": 14606
+        },
+        {
+          "hour_of_day": 14,
+          "total_pickups": "615945",
+          "observed_zone_hours": 14896
+        },
+        {
+          "hour_of_day": 15,
+          "total_pickups": "648399",
+          "observed_zone_hours": 14625
+        },
+        {
+          "hour_of_day": 16,
+          "total_pickups": "668324",
+          "observed_zone_hours": 14194
+        },
+        {
+          "hour_of_day": 17,
+          "total_pickups": "773710",
+          "observed_zone_hours": 14364
+        },
+        {
+          "hour_of_day": 18,
+          "total_pickups": "843225",
+          "observed_zone_hours": 14247
+        },
+        {
+          "hour_of_day": 19,
+          "total_pickups": "741430",
+          "observed_zone_hours": 13803
+        },
+        {
+          "hour_of_day": 20,
+          "total_pickups": "683822",
+          "observed_zone_hours": 13456
+        },
+        {
+          "hour_of_day": 21,
+          "total_pickups": "695492",
+          "observed_zone_hours": 13062
+        },
+        {
+          "hour_of_day": 22,
+          "total_pickups": "634740",
+          "observed_zone_hours": 13588
+        },
+        {
+          "hour_of_day": 23,
+          "total_pickups": "481110",
+          "observed_zone_hours": 13746
+        }
+      ]
+    },
+    {
+      "query_number": 3,
+      "columns": [
+        "borough",
+        "total_pickups",
+        "observed_zones",
+        "observed_zone_hours"
+      ],
+      "rows": [
+        {
+          "borough": "Manhattan",
+          "total_pickups": "9826903",
+          "observed_zones": 66,
+          "observed_zone_hours": 127119
+        },
+        {
+          "borough": "Queens",
+          "total_pickups": "964983",
+          "observed_zones": 69,
+          "observed_zone_hours": 73595
+        },
+        {
+          "borough": "Brooklyn",
+          "total_pickups": "305943",
+          "observed_zones": 61,
+          "observed_zone_hours": 79275
+        },
+        {
+          "borough": "Bronx",
+          "total_pickups": "70378",
+          "observed_zones": 43,
+          "observed_zone_hours": 36691
+        },
+        {
+          "borough": "Unknown",
+          "total_pickups": "23298",
+          "observed_zones": 1,
+          "observed_zone_hours": 1998
+        },
+        {
+          "borough": "N/A",
+          "total_pickups": "4093",
+          "observed_zones": 1,
+          "observed_zone_hours": 1639
+        },
+        {
+          "borough": "EWR",
+          "total_pickups": "1056",
+          "observed_zones": 1,
+          "observed_zone_hours": 643
+        },
+        {
+          "borough": "Staten Island",
+          "total_pickups": "988",
+          "observed_zones": 19,
+          "observed_zone_hours": 926
+        }
+      ]
+    },
+    {
+      "query_number": 4,
+      "columns": [
+        "day_type",
+        "observed_days",
+        "observed_zone_hours",
+        "total_pickups",
+        "avg_pickups_per_observed_day"
+      ],
+      "rows": [
+        {
+          "day_type": "weekday",
+          "observed_days": 64,
+          "observed_zone_hours": "224424",
+          "total_pickups": "7870829",
+          "avg_pickups_per_observed_day": "122981.70"
+        },
+        {
+          "day_type": "weekend",
+          "observed_days": 26,
+          "observed_zone_hours": "97462",
+          "total_pickups": "3326813",
+          "avg_pickups_per_observed_day": "127954.35"
+        }
+      ]
+    },
+    {
+      "query_number": 5,
+      "columns": [
+        "pickup_hour",
+        "total_pickups",
+        "observed_zones"
+      ],
+      "rows": [
+        {
+          "pickup_hour": "2025-03-20 21:00:00",
+          "total_pickups": "13917",
+          "observed_zones": 177
+        },
+        {
+          "pickup_hour": "2025-03-05 18:00:00",
+          "total_pickups": "13661",
+          "observed_zones": 209
+        },
+        {
+          "pickup_hour": "2025-01-16 18:00:00",
+          "total_pickups": "13288",
+          "observed_zones": 140
+        },
+        {
+          "pickup_hour": "2025-03-01 19:00:00",
+          "total_pickups": "13200",
+          "observed_zones": 205
+        },
+        {
+          "pickup_hour": "2025-02-14 18:00:00",
+          "total_pickups": "13168",
+          "observed_zones": 199
+        },
+        {
+          "pickup_hour": "2025-03-29 18:00:00",
+          "total_pickups": "12970",
+          "observed_zones": 206
+        },
+        {
+          "pickup_hour": "2025-02-14 19:00:00",
+          "total_pickups": "12692",
+          "observed_zones": 190
+        },
+        {
+          "pickup_hour": "2025-03-05 17:00:00",
+          "total_pickups": "12604",
+          "observed_zones": 200
+        },
+        {
+          "pickup_hour": "2025-03-29 19:00:00",
+          "total_pickups": "12603",
+          "observed_zones": 197
+        },
+        {
+          "pickup_hour": "2025-02-28 18:00:00",
+          "total_pickups": "12580",
+          "observed_zones": 185
+        }
+      ]
+    },
+    {
+      "query_number": 6,
+      "columns": [
+        "pickup_month",
+        "total_pickups",
+        "observed_days",
+        "observed_zone_hours",
+        "avg_pickups_per_observed_day"
+      ],
+      "rows": [
+        {
+          "pickup_month": "2025-01-01",
+          "total_pickups": "3475080",
+          "observed_days": 31,
+          "observed_zone_hours": 96989,
+          "avg_pickups_per_observed_day": "112099.35"
+        },
+        {
+          "pickup_month": "2025-02-01",
+          "total_pickups": "3577419",
+          "observed_days": 28,
+          "observed_zone_hours": 102346,
+          "avg_pickups_per_observed_day": "127764.96"
+        },
+        {
+          "pickup_month": "2025-03-01",
+          "total_pickups": "4145143",
+          "observed_days": 31,
+          "observed_zone_hours": 122551,
+          "avg_pickups_per_observed_day": "133714.29"
+        }
+      ]
+    }
+  ]
+}
