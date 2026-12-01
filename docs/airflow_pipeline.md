@@ -116,7 +116,6 @@ The complete DAG Run duration was approximately 15.6 seconds.
 - Record exclusions follow the existing cleaning criteria.
 - The Airflow Compose setup is intended for local development.
 - This workflow requires data access and Docker to reproduce.
-```
 
 ---
 
