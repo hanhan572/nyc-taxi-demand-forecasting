@@ -17,15 +17,15 @@ Royce (`@RoyceZhang`), and Haoyan (`@Yan0309`) in
 | Contract version | `taxi-forecast-artifacts-v1` |
 | Model version | `xgboost-hourly-v1`; baselines `persistence-v1` |
 | Main reproduction run ID | `c89b56cc2a13af3b` |
-| Final run ID | `fb9e99faca78026b` |
-| Final execution ID | `9e6098dfc0e948bbba548d912c5d6ab0` |
-| Producer code commit | `99501ff4177e066392ecd59f7b8b5d9fd4210794` |
-| Executed at UTC | `2026-12-01T05:43:36.974364+00:00` |
+| Final run ID | `dc7f1d96710596fd` |
+| Final execution ID | `90163ee5ed27437eba75ed2e543f98fc` |
+| Producer code commit | `ae5acd537210f5734f40b300a5f469259cd9114b` |
+| Executed at UTC | `2026-12-01T05:54:07.392499+00:00` |
 | Input SHA256 | `61e196c260c4be6a05d544e826ecca0b503ca48aaaa36adc65cb407fc7950011` |
 | Model SHA256 | `9376620f0ea9f89e841b5125de8f2f6372037ccf927ae970a1c2868d503df81c` |
-| Final manifest SHA256 | `c28fda906ed922f65542256d16630a986877fe44f0f6e6ea28fa36c7637a7e85` |
+| Final manifest SHA256 | `eb6fb8688f383dacceffc7f1f01b44f2ac9b1001a07a1eea965734f2326afcee` |
 
-Primary directory: **`artifacts/forecasting/final_january_2025/`**. It contains the
+Primary directory: **`artifacts/forecasting/final_january_2025_r2/`**. It contains the
 nine artifacts listed in the original output table below, plus `manifest.json`.
 The logical prediction field order is unchanged. `manifest.json` declares file
 hashes/sizes, Parquet row counts, periods, scope and the ordered physical schema.
@@ -48,6 +48,8 @@ DST timestamps. Predictions remain finite, nonnegative, and fractional.
 
 Run IDs hash data, configuration, environment and all forecasting Python source
 files, so contract/audit changes produce new IDs even with an identical model.
+The CSV loader explicitly preserves textual IDs and leading zeros, including
+digits-only run IDs. Two regression cases cover this reviewed edge case.
 Each real execution receives its own UUID and timestamp. The manifest hash above
 identifies this execution; it changes on replay. Source hashes record exact code.
 Hashes detect accidental corruption/mixed runs, not hostile signed attestation.
@@ -98,8 +100,8 @@ task. No unmeasured weather effect is claimed.
 ### Consumer handoff
 
 ```bash
-export TAXI_ASSISTANT_FORECAST_PATH="$PWD/artifacts/forecasting/final_january_2025/future_forecasts.parquet"
-export DASHBOARD_FORECAST_DIR="$PWD/artifacts/forecasting/final_january_2025"
+export TAXI_ASSISTANT_FORECAST_PATH="$PWD/artifacts/forecasting/final_january_2025_r2/future_forecasts.parquet"
+export DASHBOARD_FORECAST_DIR="$PWD/artifacts/forecasting/final_january_2025_r2"
 ```
 
 The assistant defaults to `artifacts/forecasting/future_forecasts.parquet`, which
@@ -113,7 +115,7 @@ No live LLM request was made. Read compatibility is verified; existing consumers
 are not claimed to expose a separate as-of request API or a real-time service.
 
 Verification reports and database mapping files are in
-**`artifacts/forecasting/final_january_2025_verification/`**:
+**`artifacts/forecasting/final_january_2025_r2_verification/`**:
 
 | File | Contents |
 |---|---|
@@ -126,8 +128,8 @@ Verification reports and database mapping files are in
 | `database_provenance.json` | Required identity, historical scope, issue time, horizon and source/model hash sidecar |
 
 Haoran's schema uses **TEXT**, not UUID, for `model_run_id`. One bundle contains
-four models; the summary keys are `fb9e99faca78026b:<model_name>:test`. Future rows
-reference only `fb9e99faca78026b:xgboost:test`. Import metrics before forecasts,
+four models; the summary keys are `dc7f1d96710596fd:<model_name>:test`. Future rows
+reference only `dc7f1d96710596fd:xgboost:test`. Import metrics before forecasts,
 with the zone lookup already loaded. Mapping checks preserve model isolation,
 foreign-key identity, uniqueness, half-open windows, fractional predictions and
 UTC execution timestamps. Baseline `train_*` columns describe the common
@@ -156,18 +158,18 @@ git branch --show-current
   --run-dir artifacts/forecasting/replay_january_2025 \
   --input data/processed/hourly_demand_2025-01.parquet \
   --report-dir artifacts/forecasting/replay_january_2025_verification \
-  --reference-dir artifacts/forecasting/final_january_2025 --check-consumers
+  --reference-dir artifacts/forecasting/final_january_2025_r2 --check-consumers
 .venv/bin/python -m pytest tests/test_forecasting*.py -q
 .venv/bin/python -m pytest -q
 .venv/bin/python -m compileall -q src tests dags
-open artifacts/forecasting/final_january_2025/actual_vs_predicted.html
-open artifacts/forecasting/final_january_2025_verification/model_comparison.html
+open artifacts/forecasting/final_january_2025_r2/actual_vs_predicted.html
+open artifacts/forecasting/final_january_2025_r2_verification/model_comparison.html
 ```
 
 Choose different new replay paths if those already exist. Verification requires
 the exact producer source hashes; check out its source revision for an older run.
-Expected: unchanged numerical scores, `status=passed`, **77 forecasting tests
-passed**, and **258 total tests passed, 6 skipped**. Run/model identities reproduce
+Expected: unchanged numerical scores, `status=passed`, **79 forecasting tests
+passed**, and **260 total tests passed, 6 skipped**. Run/model identities reproduce
 on the recorded environment; execution IDs/timestamps and manifest hashes vary.
 
 The complete verifier is `src/forecasting/verify.py`; contract/publication code
@@ -184,8 +186,8 @@ Complete direct-loading example (no retraining, PostgreSQL or LLM required):
 from pathlib import Path
 from src.forecasting.artifacts import load_artifact_run, lookup_available_forecast
 
-bundle = load_artifact_run(Path("artifacts/forecasting/final_january_2025"))
-assert bundle["metadata"]["run_id"] == "fb9e99faca78026b"
+bundle = load_artifact_run(Path("artifacts/forecasting/final_january_2025_r2"))
+assert bundle["metadata"]["run_id"] == "dc7f1d96710596fd"
 row = lookup_available_forecast(
     bundle["future"], 161, "2025-02-01 00:00", as_of="2025-02-01 00:00"
 )
@@ -196,7 +198,7 @@ assert lookup_available_forecast(
 print(row["run_id"], row["predicted_demand"])
 ```
 
-Expected: `fb9e99faca78026b 109.3299789428711`. Before each future commit, inspect
+Expected: `dc7f1d96710596fd 109.3299789428711`. Before each future commit, inspect
 `git status`/`git diff`, run applicable tests, stage explicit owned paths, review
 `git diff --cached`, commit meaningful work, and push the final-week branch.
 No force-push, amend, rebase, squash, main-branch commit, or automatic merge is used.
