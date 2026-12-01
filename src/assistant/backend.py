@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import math
 import os
 from pathlib import Path
@@ -44,12 +44,14 @@ def _local_datetime(dtype: pl.DataType) -> bool:
 
 
 @contextmanager
-def _scan(path: Path, columns: dict):
+def _scan(path: Path, columns: dict, optional: dict | None = None):
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise InvalidData
         frame = pl.scan_parquet(path, glob=False)
         schema = frame.collect_schema()
+        if optional and any(name in schema for name in optional):
+            columns = {**columns, **optional}
         if any(name not in schema or not accepts(schema[name]) for name, accepts in columns.items()):
             raise InvalidData
         yield frame.select(list(columns))
@@ -65,11 +67,14 @@ class ParquetBackend:
     forecast_path: Path
 
     @classmethod
-    def from_environment(cls) -> "ParquetBackend":
-        return cls(
-            Path(os.getenv("TAXI_ASSISTANT_HISTORICAL_PATH") or DEFAULT_HISTORICAL),
-            Path(os.getenv("TAXI_ASSISTANT_FORECAST_PATH") or DEFAULT_FORECAST),
-        )
+    def from_environment(
+        cls, *, historical_path: str | Path | None = None, forecast_path: str | Path | None = None
+    ) -> "ParquetBackend":
+        if historical_path is None:
+            historical_path = os.getenv("TAXI_ASSISTANT_HISTORICAL_PATH") or DEFAULT_HISTORICAL
+        if forecast_path is None:
+            forecast_path = os.getenv("TAXI_ASSISTANT_FORECAST_PATH") or DEFAULT_FORECAST
+        return cls(Path(historical_path), Path(forecast_path))
 
     def historical_totals(
         self, start: datetime, end: datetime | None, location_ids: list[int] | None
@@ -117,7 +122,11 @@ class ParquetBackend:
             "prediction_kind": lambda dtype: dtype == pl.String,
             "forecast_issue_time": _local_datetime,
         }
-        with _scan(self.forecast_path, columns) as frame:
+        provenance_columns = {
+            "available_through": _local_datetime,
+            "horizon_hours": lambda dtype: dtype.is_integer(),
+        }
+        with _scan(self.forecast_path, columns, provenance_columns) as frame:
             rows = frame.filter(
                 (pl.col("location_id") == location_id)
                 & (pl.col("forecast_hour") == hour)
@@ -137,6 +146,15 @@ class ParquetBackend:
             or any(not row[name] or not row[name].strip() for name in ("model_name", "model_version", "run_id"))
         ):
             raise InvalidData
+        if "available_through" in row:
+            through = row["available_through"]
+            horizon = row["horizon_hours"]
+            if (
+                through is None or issued - through != timedelta(hours=1)
+                or horizon != (hour - issued) // timedelta(hours=1) + 1
+            ):
+                raise InvalidData
+            row["available_through"] = through.isoformat()
         row["predicted_pickups"] = float(predicted)
         row["forecast_issue_time"] = issued.isoformat()
         return row
