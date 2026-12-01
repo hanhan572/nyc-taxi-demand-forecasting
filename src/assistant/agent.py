@@ -3,14 +3,18 @@
 import argparse
 import json
 import os
+from pathlib import Path
+from typing import Literal, TypedDict
 
 from . import tool_execution
+from .backend import ParquetBackend
 
 # Preserve the Week 1 agent imports used by existing callers.
 TOOL_DEFINITIONS = tool_execution.TOOL_DEFINITIONS
 dispatch_tool = tool_execution.dispatch_tool
 
 _TOOL_BUDGET = 3
+_MAX_QUESTION_LENGTH = 2000
 _CLARIFICATIONS = {
     "zone": "Which NYC TLC location ID or zone IDs should I look up?",
     "time": "Which date and NYC local hour or time window should I look up?",
@@ -59,6 +63,19 @@ _INSTRUCTIONS = (
 )
 
 
+class AssistantResponse(TypedDict):
+    status: Literal["ok", "not_found", "unavailable", "clarification", "error"]
+    code: str | None
+    answer: str
+    results: list[dict]
+
+
+class _LiveError(RuntimeError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 def _response_code(output_text: str) -> str:
     if not isinstance(output_text, str) or len(output_text) > 256:
         return ""
@@ -80,7 +97,9 @@ def _render_result(result: dict) -> str:
             return f"{title}\n{result['message']}"
         return (
             f"{title}\n{result['predicted_pickups']} predicted pickups "
-            f"(issued at {result['forecast_issue_time']} NYC local time)."
+            f"(issued at {result['forecast_issue_time']} NYC local time).\n"
+            f"Historical-cutoff demonstration · {result['model_name']} "
+            f"{result['model_version']} · run {result['run_id']}."
         )
     if "hour" in result:
         title = f"Observed historical pickups for zone {result['location_id']} at {result['hour']}"
@@ -91,7 +110,8 @@ def _render_result(result: dict) -> str:
         lines.append(result["message"])
     lines.extend(
         f"- Zone {row['location_id']} had {row['pickup_count']} pickups across "
-        f"{row['observed_hours']} observed hourly buckets."
+        f"{row['observed_hours']} observed hourly "
+        f"{'bucket' if row['observed_hours'] == 1 else 'buckets'}."
         for row in result["zones"]
     )
     if result.get("missing_location_ids"):
@@ -117,7 +137,20 @@ def _render_answer(results: list[dict], response_code: str) -> str:
     return "\n\n".join(lines)
 
 
-def _run_tool_loop(question: str, model: str, client) -> str:
+def _answer(results: list[dict], response_code: str = "") -> AssistantResponse:
+    answer = _render_answer(results, response_code)
+    for status in ("ok", "error", "unavailable", "not_found"):
+        matching = [result for result in results if result["status"] == status]
+        if matching:
+            code = None if status == "ok" else status
+            if status == "error":
+                code = "invalid_data" if any("source" in result for result in matching) else "invalid_request"
+            return {"status": status, "code": code, "answer": answer, "results": results}
+    code = response_code if response_code in _CLARIFICATIONS else "unsupported"
+    return {"status": "clarification", "code": code, "answer": answer, "results": results}
+
+
+def _run_tool_loop(question: str, model: str, client, backend: ParquetBackend) -> AssistantResponse:
     messages = [{"role": "user", "content": question}]
     results = []
     for _ in range(_TOOL_BUDGET + 1):
@@ -131,36 +164,72 @@ def _run_tool_loop(question: str, model: str, client) -> str:
             store=False,
             include=["reasoning.encrypted_content"],
         )
+        if getattr(response, "status", None) in {"failed", "incomplete", "cancelled"}:
+            raise _LiveError("api_error", "The OpenAI request did not complete.")
         calls = [item for item in response.output if item.type == "function_call"]
         if not calls:
-            return _render_answer(results, _response_code(response.output_text))
+            return _answer(results, _response_code(response.output_text))
         if len(results) + len(calls) > _TOOL_BUDGET:
             break
         messages.extend(response.output)
         for call in calls:
-            result = tool_execution.dispatch_json(call.name, call.arguments)
+            result = tool_execution.dispatch_json(call.name, call.arguments, backend=backend)
             results.append(result)
             messages.append({
                 "type": "function_call_output", "call_id": call.call_id,
                 "output": json.dumps(result, allow_nan=False),
             })
-    return _render_answer(results, "") + "\n\nThe assistant reached the tool-call limit."
+    return {
+        "status": "error", "code": "tool_call_limit", "results": results,
+        "answer": _render_answer(results, "") + "\n\nThe assistant reached the tool-call limit.",
+    }
 
 
-def run_assistant(question: str, *, model: str | None = None, client=None) -> str:
-    """Use the Responses API, with optional client injection for offline tests."""
-    if client is None and not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError("Set OPENAI_API_KEY or use --demo for an offline data lookup.")
-    from openai import OpenAI, OpenAIError
+def _ask(question: str, backend: ParquetBackend, *, model: str | None = None, client=None) -> AssistantResponse:
+    if not isinstance(question, str) or len(question) > _MAX_QUESTION_LENGTH or not question.strip():
+        raise _LiveError("invalid_request", f"Enter a question of 1 to {_MAX_QUESTION_LENGTH} characters.")
+    key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if client is None and not key:
+        raise _LiveError("missing_api_key", "Set OPENAI_API_KEY or use --demo for an offline data lookup.")
+    try:
+        from openai import OpenAI, OpenAIError
+    except ImportError:
+        raise _LiveError("missing_sdk", "Install the openai package to use natural-language questions.") from None
 
     model = model or os.getenv("OPENAI_MODEL") or "gpt-4.1-mini"
     try:
         if client is not None:
-            return _run_tool_loop(question, model, client)
-        with OpenAI(timeout=30.0, max_retries=1) as live_client:
-            return _run_tool_loop(question, model, live_client)
+            return _run_tool_loop(question, model, client, backend)
+        with OpenAI(api_key=key, timeout=30.0, max_retries=1) as live_client:
+            return _run_tool_loop(question, model, live_client, backend)
     except OpenAIError:
-        raise RuntimeError("The OpenAI request failed. Check API configuration and model access.") from None
+        raise _LiveError("api_error", "The OpenAI request failed. Check API configuration and model access.") from None
+
+
+def query_demand(
+    tool: str, arguments: dict, *,
+    historical_path: str | Path | None = None, forecast_path: str | Path | None = None,
+) -> AssistantResponse:
+    """Run one deterministic lookup using application-configured Parquet paths."""
+    backend = ParquetBackend.from_environment(historical_path=historical_path, forecast_path=forecast_path)
+    return _answer([tool_execution.dispatch_tool(tool, arguments, backend=backend)])
+
+
+def ask_assistant(
+    question: str, *, historical_path: str | Path | None = None, forecast_path: str | Path | None = None,
+) -> AssistantResponse:
+    """Route one question through the optional OpenAI API and return structured results."""
+    backend = ParquetBackend.from_environment(historical_path=historical_path, forecast_path=forecast_path)
+    try:
+        return _ask(question, backend)
+    except _LiveError as exc:
+        status = "unavailable" if exc.code in {"missing_api_key", "missing_sdk"} else "error"
+        return {"status": status, "code": exc.code, "answer": str(exc), "results": []}
+
+
+def run_assistant(question: str, *, model: str | None = None, client=None) -> str:
+    """Return answer text for existing callers, raising RuntimeError on live setup or API failure."""
+    return _ask(question, ParquetBackend.from_environment(), model=model, client=client)["answer"]
 
 
 def _demo() -> dict:

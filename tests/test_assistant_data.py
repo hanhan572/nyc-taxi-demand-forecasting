@@ -1,12 +1,15 @@
 """Week 2 query contracts using temporary historical and model Parquet files."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
+import pandas as pd
 import polars as pl
 import pytest
 
+from src.assistant.agent import query_demand
 from src.assistant.backend import FORECAST_KIND
 from src.assistant.queries import compare_zones, get_forecast, get_high_demand_zones, get_hourly_demand
+from src.forecasting.evaluate import future_output
 
 HOUR = "2025-01-31T23:00:00-05:00"
 NEXT = "2025-02-01T00:00:00-05:00"
@@ -184,3 +187,69 @@ def test_backtest_rows_are_excluded_and_forecast_duplicates_are_rejected(forecas
     rows = pl.read_parquet(forecast_file)
     pl.concat([rows, rows]).write_parquet(forecast_file)
     assert get_forecast(161, NEXT)["status"] == "error"
+
+
+def test_public_offline_api_uses_the_selected_artifact(historical_file, tmp_path, monkeypatch):
+    monkeypatch.setenv("TAXI_ASSISTANT_HISTORICAL_PATH", str(tmp_path / "missing.parquet"))
+    arguments = {"location_ids": [161, 236, 1], "start_hour": HOUR, "end_hour": END}
+    answer = query_demand("compare_zones", arguments, historical_path=historical_file)
+    assert answer.keys() == {"status", "code", "answer", "results"}
+    assert answer["status"] == "ok" and answer["code"] is None
+    result, = answer["results"]
+    assert result["zones"] == [
+        {"location_id": 161, "pickup_count": 19, "observed_hours": 2},
+        {"location_id": 236, "pickup_count": 19, "observed_hours": 2},
+    ]
+    assert result["missing_location_ids"] == [1]
+    assert "Zone 161 had 19 pickups" in answer["answer"]
+    assert "No observations for location IDs 1." in answer["answer"]
+    assert query_demand("compare_zones", arguments)["code"] == "unavailable"
+
+
+def test_public_offline_api_reports_invalid_requests_and_data(historical_file):
+    arguments = {"location_id": 161, "hour": HOUR}
+    invalid = query_demand("get_hourly_demand", {**arguments, "historical_path": str(historical_file)})
+    assert invalid["status"] == "error" and invalid["code"] == "invalid_request"
+    assert str(historical_file) not in invalid["answer"]
+    historical_file.write_bytes(b"not parquet")
+    invalid = query_demand("get_hourly_demand", arguments)
+    assert invalid["status"] == "error" and invalid["code"] == "invalid_data"
+    assert "pickup_count" not in invalid["results"][0]
+
+
+def test_public_api_consumes_the_producer_forecast_export(forecast_file, historical_file):
+    issue = datetime(2025, 2, 1)
+    exported = future_output(pd.DataFrame({
+        "location_id": [161, 161],
+        "hour": [issue, issue + timedelta(hours=1)],
+        "predicted_demand": [18.5, 15.25],
+        "forecast_issue_time": [issue, issue],
+        "available_through": [issue - timedelta(hours=1)] * 2,
+        "horizon_hours": [1, 2],
+    }), "integration-test-run")
+    exported.to_parquet(forecast_file, index=False)
+    answer = query_demand("get_forecast", {"location_id": 161, "forecast_hour": END})
+    assert answer["status"] == "ok"
+    assert "Historical-cutoff demonstration" in answer["answer"]
+    assert "integration-test-run" in answer["answer"]
+    result, = answer["results"]
+    assert result["predicted_pickups"] == 15.25
+    assert result["forecast_issue_time"] == "2025-02-01T00:00:00"
+    assert result["available_through"] == "2025-01-31T23:00:00"
+    assert result["horizon_hours"] == 2
+
+    no_match = query_demand("get_forecast", {"location_id": 161, "forecast_hour": HOUR})
+    assert no_match["status"] == "not_found"
+    assert "predicted_pickups" not in no_match["results"][0]
+
+
+@pytest.mark.parametrize("metadata", [
+    {"available_through": datetime(2025, 1, 31, 23)},
+    {"available_through": datetime(2025, 2, 1), "horizon_hours": 1},
+    {"available_through": datetime(2025, 1, 31, 23), "horizon_hours": 2},
+])
+def test_inconsistent_forecast_provenance_is_rejected(forecast_file, metadata):
+    write_forecast(forecast_file, **metadata)
+    result = query_demand("get_forecast", {"location_id": 161, "forecast_hour": NEXT})
+    assert result["code"] == "invalid_data"
+    assert "predicted_pickups" not in result["results"][0]

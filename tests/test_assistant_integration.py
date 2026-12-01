@@ -1,5 +1,6 @@
 """Verify the Responses tool loop and CLI without calling a live model."""
 
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime
 import json
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from src.assistant.agent import TOOL_DEFINITIONS, dispatch_tool, run_assistant
+from src.assistant.agent import TOOL_DEFINITIONS, ask_assistant, dispatch_tool, run_assistant
 from src.assistant.tool_execution import dispatch_json
 
 HOUR = "2025-01-15T18:00:00-05:00"
@@ -220,3 +221,64 @@ def test_api_error_details_are_redacted():
     with pytest.raises(RuntimeError, match="The OpenAI request failed") as error:
         run_assistant("Historical pickups?", client=client)
     assert "private upstream" not in str(error.value)
+
+
+@pytest.mark.parametrize("question", ["", "   ", "x" * 2001, None])
+def test_public_live_api_rejects_invalid_questions_before_credentials(question, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    result = ask_assistant(question)
+    assert (result["status"], result["code"], result["results"]) == ("error", "invalid_request", [])
+
+
+def test_public_live_api_handles_missing_optional_configuration(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "  ")
+    missing_key = ask_assistant("Historical pickups?")
+    assert (missing_key["status"], missing_key["code"]) == ("unavailable", "missing_api_key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-credential")
+    monkeypatch.setitem(sys.modules, "openai", None)
+    missing_sdk = ask_assistant("Historical pickups?")
+    assert (missing_sdk["status"], missing_sdk["code"]) == ("unavailable", "missing_sdk")
+
+
+def test_public_live_api_routes_through_selected_parquet_without_leaking_paths(artifacts, monkeypatch):
+    import openai
+
+    selected = artifacts.with_name("hourly_demand_2025-01.parquet")
+    monkeypatch.setenv("TAXI_ASSISTANT_HISTORICAL_PATH", str(artifacts.with_name("missing.parquet")))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-credential")
+    monkeypatch.setenv("OPENAI_MODEL", "offline-test-model")
+    client = FakeClient(response(call("get_hourly_demand")), response(), response(text='{"response":"time"}'))
+
+    def create_client(**options):
+        assert options["api_key"] == "test-credential"
+        return nullcontext(client)
+
+    monkeypatch.setattr(openai, "OpenAI", create_client)
+    result = ask_assistant("How many pickups were recorded?", historical_path=selected)
+    assert result["status"] == "ok" and result["code"] is None
+    assert result["results"][0]["pickup_count"] == 26
+    assert client.requests[0]["model"] == "offline-test-model"
+    assert str(selected) not in repr(client.requests)
+    assert "test-credential" not in repr(result)
+
+    clarification = ask_assistant("How was demand?")
+    assert (clarification["status"], clarification["code"], clarification["results"]) == (
+        "clarification", "time", [],
+    )
+
+
+@pytest.mark.parametrize("provider_failure", ["exception", "incomplete"])
+def test_public_live_api_returns_redacted_provider_failure(monkeypatch, provider_failure):
+    import openai
+
+    def create(**request):
+        if provider_failure == "exception":
+            raise openai.OpenAIError("private upstream failure")
+        return SimpleNamespace(status="incomplete", output_text="private upstream failure")
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    monkeypatch.setattr(openai, "OpenAI", lambda **options: nullcontext(client))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-credential")
+    result = ask_assistant("Historical pickups?")
+    assert (result["status"], result["code"], result["results"]) == ("error", "api_error", [])
+    assert "private upstream" not in result["answer"]

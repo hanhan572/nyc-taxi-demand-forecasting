@@ -3,7 +3,7 @@
 import json
 
 from . import queries
-from .backend import MAX_LOCATION_ID
+from .backend import DemandBackend, MAX_LOCATION_ID
 
 _LOCATION = {
     "type": "integer", "minimum": 1, "maximum": MAX_LOCATION_ID,
@@ -57,7 +57,7 @@ TOOL_DEFINITIONS = [
 ]
 
 
-def dispatch_tool(name: str, arguments: dict) -> dict:
+def dispatch_tool(name: str, arguments: dict, *, backend: DemandBackend | None = None) -> dict:
     """Check the allowlist and argument keys before the query validates values."""
     if not isinstance(name, str) or name not in _TOOLS:
         return {"status": "error", "message": "Unknown tool."}
@@ -67,7 +67,7 @@ def dispatch_tool(name: str, arguments: dict) -> dict:
     if arguments.keys() != fields.keys():
         return {"status": "error", "message": "Tool arguments must match the required fields."}
     try:
-        return function(**arguments)
+        return function(**arguments, backend=backend)
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
 
@@ -79,7 +79,7 @@ def _unique_object(pairs):
     return result
 
 
-def dispatch_json(name: str, arguments: str) -> dict:
+def dispatch_json(name: str, arguments: str, *, backend: DemandBackend | None = None) -> dict:
     """Decode bounded JSON from a tool call without treating text as code."""
     if not isinstance(arguments, str) or len(arguments) > 2048:
         return {"status": "error", "message": "Invalid tool arguments."}
@@ -87,4 +87,4 @@ def dispatch_json(name: str, arguments: str) -> dict:
         decoded = json.loads(arguments, object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
         return {"status": "error", "message": "Invalid JSON arguments."}
-    return dispatch_tool(name, decoded)
+    return dispatch_tool(name, decoded, backend=backend)
