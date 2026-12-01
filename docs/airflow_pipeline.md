@@ -117,3 +117,136 @@ The complete DAG Run duration was approximately 15.6 seconds.
 - The Airflow Compose setup is intended for local development.
 - This workflow requires data access and Docker to reproduce.
 ```
+
+---
+
+## Week 3: Multi-Source Integration
+
+### Independent Data Sources
+
+**Source 1: NYC Taxi and Limousine Commission (TLC)**
+
+- Yellow Taxi Trip Data: January–March 2025
+- Taxi Zone Lookup
+- https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page
+
+**Source 2: NOAA National Centers for Environmental Information**
+
+- Dataset: Daily Summaries
+- Station: Central Park, USW00094728
+- Period: January 1–March 31, 2025
+- Variables: precipitation, maximum temperature,
+  minimum temperature
+- https://www.ncei.noaa.gov/access/services/data/v1
+
+### Transformation
+
+The existing taxi pipeline aggregates trip records
+into hourly pickup counts by taxi zone.
+
+The new weather pipeline downloads and validates
+90 days of daily NOAA observations.
+
+Using Polars, hourly taxi demand is aggregated
+to daily demand and joined with NOAA weather
+observations by calendar date.
+
+The existing hourly demand schema remains unchanged.
+Weather is used for descriptive analysis, not
+for XGBoost model training.
+
+### Verified Results
+
+- Original taxi records: 11,198,026
+- Valid taxi pickups: 11,197,642
+- Excluded records: 384
+- Zone-hour records: 321,886
+- Daily taxi-weather records: 90
+- Days with available precipitation data: 90
+- Days with measurable precipitation: 25
+- Days without measurable precipitation: 65
+- Mean daily pickups when PRCP > 0: 128,211.28
+- Mean daily pickups when PRCP = 0: 122,959.38
+
+These findings are descriptive, not causal.
+A zero-valued PRCP observation can also include
+trace precipitation.
+
+Central Park observations are not necessarily
+representative of every NYC taxi zone.
+
+### Airflow Orchestration
+
+DAG ID: `nyc_taxi_multimonth_etl`
+
+Five tasks:
+
+1. download_data
+2. transform_data
+3. validate_data
+4. download_weather
+5. analyze_weather_taxi
+
+Dependencies:
+
+- download_data -> transform_data -> validate_data
+- download_weather -> analyze_weather_taxi
+- validate_data -> analyze_weather_taxi
+
+The weather ingestion branch can execute in
+parallel with the taxi ingestion pipeline.
+
+### Verified DAG Execution
+
+- Execution date (America/New_York): November 30, 2026
+- Run type: Manual
+- Final DAG state: Success
+- Tasks succeeded: 5 of 5
+- Duration: 14.988 seconds
+- Import errors: None reported
+
+Evidence:
+`docs/evidence/01_week3_airflow_multisource_success.png`
+
+This DAG orchestrates ingestion, transformation,
+quality validation, and the multi-source analysis.
+
+PostgreSQL loading and XGBoost training remain
+separate components unless downstream orchestration
+is implemented and independently verified.
+
+### Reproduction
+
+From the repository root:
+
+    docker compose -f docker-compose.airflow.yml up -d --build
+
+Open Airflow:
+
+    http://localhost:8087
+
+Manually trigger:
+
+    nyc_taxi_multimonth_etl
+
+Check DAG import errors:
+
+    docker compose -f docker-compose.airflow.yml exec airflow airflow dags list-import-errors
+
+Review the generated local output:
+
+    data/processed/weather_taxi_summary_2025_q1.json
+
+### Engineering Principles
+
+- Scalability: Polars scans and Parquet storage.
+- Modularity: Independent ingestion and analysis modules.
+- Reusability: Python CLI entry points and configurable paths.
+- Observability: Airflow task states and data-quality reports.
+- Governance: Documented source, dates, grain, and units.
+- Reliability: Input validation, automated tests, DAG retries.
+- Efficiency: Aggregation before the cross-source join.
+- Security: Source files and credentials are not committed.
+
+The Airflow Compose configuration is intended
+for local academic development, not production deployment.
