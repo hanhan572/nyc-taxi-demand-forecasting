@@ -78,6 +78,22 @@ def test_partial_run_and_manifest_paths_are_rejected(run):
         load_artifact_run(run)
 
 
+def test_missing_artifact_fails_closed(run):
+    (run / "future_forecasts.parquet").unlink()
+    with pytest.raises(ValueError, match="Missing or unsafe"):
+        load_artifact_run(run)
+
+
+@pytest.mark.parametrize("field,value", [("timezone", "UTC"), ("forecast_scope", "live"), ("prediction_schema", [])])
+def test_manifest_cannot_relabel_timestamp_or_forecast_scope(run, field, value):
+    path = run / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest[field] = value
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="declarations"):
+        load_artifact_run(run)
+
+
 def test_failed_publication_leaves_no_visible_partial_run(tmp_path):
     target = tmp_path / "failed"
     with pytest.raises(RuntimeError):

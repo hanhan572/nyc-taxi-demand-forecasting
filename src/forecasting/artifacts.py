@@ -11,7 +11,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.forecasting.evaluate import OUTPUT_COLUMNS, validate_prediction_output
+from src.forecasting.evaluate import validate_prediction_output
 from src.forecasting.features import validate_local_hours
 
 CONTRACT_VERSION = "taxi-forecast-artifacts-v1"
@@ -122,6 +122,12 @@ def load_artifact_run(directory: Path) -> dict:
     metadata = json.loads((directory / "metadata.json").read_text())
     if metadata["run_id"] != manifest.get("run_id") or metadata["execution_id"] != manifest.get("execution_id"):
         raise ValueError("Manifest and metadata identify different runs")
+    schema = [{"name": field.name, "type": str(field.type), "nullable": field.nullable} for field in PREDICTION_SCHEMA]
+    if (manifest.get("prediction_schema") != schema or manifest.get("timezone") != "America/New_York"
+            or manifest.get("forecast_scope") != "historical_from_data_cutoff"
+            or manifest.get("model_version") != metadata.get("model_version")
+            or manifest.get("periods") != metadata.get("periods")):
+        raise ValueError("Manifest schema, scope, or period declarations do not match the contract")
     future = load_predictions(directory / "future_forecasts.parquet", "future_from_data_cutoff")
     backtest = load_predictions(directory / "backtest_predictions.parquet", "rolling_one_step_backtest")
     for frame, name in ((future, "future_forecasts.parquet"), (backtest, "backtest_predictions.parquet")):
