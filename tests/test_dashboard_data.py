@@ -305,3 +305,11 @@ def test_forecasts_null_keys_rejected(column):
     df.loc[0, column] = None
     with pytest.raises((ValueError, TypeError)):
         validate_forecasts(df)
+
+
+def test_regenerate_instructions_use_module_invocation():
+    """Multi-month scripts import `src.*`, so they must run with `python -m`."""
+    from src.dashboard.data_loader import REGENERATE_INSTRUCTIONS
+    assert "python -m src.ingestion.download_multiple_months" in REGENERATE_INSTRUCTIONS
+    assert "python -m src.transformation.process_multiple_months" in REGENERATE_INSTRUCTIONS
+    assert "python src/ingestion/download_multiple_months.py" not in REGENERATE_INSTRUCTIONS

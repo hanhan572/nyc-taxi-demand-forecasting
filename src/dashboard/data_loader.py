@@ -53,8 +53,8 @@ Generate the processed data with the existing pipeline scripts (repository root)
   python src/transformation/clean_taxi_data.py --year 2025 --month 1
 
   # optional combined multi-month file
-  python src/ingestion/download_multiple_months.py --year 2025 --months 1 2 3
-  python src/transformation/process_multiple_months.py --year 2025 --months 1 2 3
+  python -m src.ingestion.download_multiple_months --year 2025 --months 1 2 3
+  python -m src.transformation.process_multiple_months --year 2025 --months 1 2 3
 """
 
 SAMPLE_DATA_LABEL = (

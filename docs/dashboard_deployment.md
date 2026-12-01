@@ -63,8 +63,8 @@ python src/transformation/clean_taxi_data.py --year 2025 --month 1
 Optional multi-month file:
 
 ```bash
-python src/ingestion/download_multiple_months.py --year 2025 --months 1 2 3
-python src/transformation/process_multiple_months.py --year 2025 --months 1 2 3
+python -m src.ingestion.download_multiple_months --year 2025 --months 1 2 3
+python -m src.transformation.process_multiple_months --year 2025 --months 1 2 3
 ```
 
 Synthetic data is used **only** in automated tests and smoke checks; the app
