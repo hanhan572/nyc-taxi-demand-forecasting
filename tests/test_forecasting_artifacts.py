@@ -49,6 +49,19 @@ def test_physical_schema_is_stable_for_future_nulls_and_observed_actuals(run):
     assert bundle["manifest"]["forecast_scope"] == "historical_from_data_cutoff"
 
 
+@pytest.mark.parametrize("run_id", ["1234567890123456", "0000000000000001"])
+def test_csv_preserves_numeric_looking_text_identity(run, tmp_path, run_id):
+    frame = load_artifact_run(run)["future"].copy()
+    frame["run_id"] = run_id
+    frame["model_version"] = "0001"
+    path = tmp_path / "numeric_identity.parquet"
+    write_predictions(frame, path)
+    loaded = load_predictions(path.with_suffix(".csv"))
+    assert loaded.run_id.unique().tolist() == [run_id]
+    assert loaded.model_version.unique().tolist() == ["0001"]
+    pd.testing.assert_frame_equal(loaded, load_predictions(path), check_dtype=False, check_exact=False, rtol=1e-12)
+
+
 @pytest.mark.parametrize("name", ["future_forecasts.parquet", "metadata.json", "xgboost.json", "model_comparison.csv"])
 def test_corruption_or_missing_files_fail_before_loading(run, name):
     (run / name).write_bytes(b"corrupt")

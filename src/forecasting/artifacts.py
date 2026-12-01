@@ -75,7 +75,12 @@ def load_predictions(path: Path, expected_kind: str | None = None) -> pd.DataFra
             raise ValueError("Parquet physical schema does not match the prediction contract")
         frame = pd.read_parquet(path)
     elif path.suffix == ".csv":
-        frame = pd.read_csv(path, dtype={"location_id": "int64", "horizon_hours": "int64", "actual_was_missing": "boolean"})
+        dtypes = {
+            "location_id": "int64", "horizon_hours": "int64", "actual_was_missing": "boolean",
+            "predicted_demand": "float64", "actual_demand": "float64",
+            **{name: "string" for name in ("model_name", "model_version", "run_id", "prediction_kind")},
+        }
+        frame = pd.read_csv(path, dtype=dtypes)
         for name in ("forecast_hour", "forecast_issue_time", "available_through"):
             frame[name] = pd.to_datetime(frame[name], errors="raise")
     else:
