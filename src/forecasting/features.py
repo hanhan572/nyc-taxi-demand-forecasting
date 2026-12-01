@@ -1,6 +1,7 @@
 """Validate the shared input contract and build strictly historical features."""
 
 from pathlib import Path
+from numbers import Integral
 from typing import Iterable
 
 import pandas as pd
@@ -53,6 +54,8 @@ def load_hourly_demand(path: Path) -> pl.DataFrame:
 
 def validate_local_hours(hours: pd.DatetimeIndex) -> None:
     """The inherited naive schema cannot faithfully represent DST transitions."""
+    if hours.tz is not None or hours.hasnans or not hours.equals(hours.floor("h")):
+        raise ValueError("Expected finite whole timezone-naive NYC local hours")
     try:
         hours.tz_localize("America/New_York", ambiguous="raise", nonexistent="raise")
     except Exception as exc:
@@ -79,6 +82,8 @@ def build_time_grid(
         raise ValueError("missing_policy must be 'error' or 'zero'")
     frame = data.to_pandas()
     zones = sorted(set(frame["location_id"] if location_ids is None else location_ids))
+    if any(isinstance(zone, bool) or not isinstance(zone, Integral) or zone <= 0 for zone in zones):
+        raise ValueError("Zone universe must contain positive integer IDs")
     if not zones or not set(zones).issubset(set(frame["location_id"])):
         raise ValueError("Zone universe must be a nonempty subset of input locations")
     hours = pd.date_range(frame["hour"].min(), frame["hour"].max(), freq="h")

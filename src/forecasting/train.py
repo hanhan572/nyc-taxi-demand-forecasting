@@ -8,11 +8,16 @@ import json
 from pathlib import Path
 import platform
 import subprocess
+from uuid import uuid4
 
 import pandas as pd
 import polars as pl
 
 from src.forecasting import MODEL_VERSION
+from src.forecasting.artifacts import (
+    CONTRACT_VERSION, artifact_directory, file_sha256, require_empty_destination,
+    write_manifest, write_predictions,
+)
 from src.forecasting.baseline import predict_baselines
 from src.forecasting.evaluate import (
     backtest_output, error_by_zone, future_output, regression_metrics, save_comparison_plot,
@@ -22,14 +27,6 @@ from src.forecasting.features import (
     load_hourly_demand, split_chronologically,
 )
 from src.forecasting.model import DEFAULT_PARAMETERS, predict_nonnegative, recursive_forecast, train_model
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def resolve_boundaries(data, validation_start=None, test_start=None):
@@ -52,6 +49,7 @@ def run_pipeline(
     horizon_hours=24, parameters=None,
 ) -> dict:
     input_path, output_dir = Path(input_path), Path(output_dir)
+    require_empty_destination(output_dir)
     if isinstance(horizon_hours, bool) or not isinstance(horizon_hours, int) or not 1 <= horizon_hours <= 168:
         raise ValueError("horizon_hours must be an integer from 1 through 168")
     data = load_hourly_demand(input_path)
@@ -82,17 +80,8 @@ def run_pipeline(
             predictions = estimates
     backtest = backtest_output(test, predictions, run_id)
     future = future_output(recursive_forecast(model, grid, horizon_hours), run_id)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    model_path = output_dir / "xgboost.json"
-    model.save_model(model_path)
     table = pd.DataFrame(comparisons)
-    table.to_csv(output_dir / "model_comparison.csv", index=False)
-    for name, frame in (("backtest_predictions", backtest), ("future_forecasts", future)):
-        frame.to_parquet(output_dir / f"{name}.parquet", index=False)
-        frame.to_csv(output_dir / f"{name}.csv", index=False)
-    error_by_zone(backtest).to_csv(output_dir / "error_by_zone.csv", index=False)
     plot_zone = int(train.groupby("location_id").pickup_count.sum().idxmax())
-    save_comparison_plot(backtest, output_dir / "actual_vs_predicted.html", plot_zone)
     periods = {
         name: {"start": frame.hour.min().isoformat(), "end_exclusive": (frame.hour.max() + pd.Timedelta(hours=1)).isoformat(), "rows": len(frame)}
         for name, frame in (("train", train), ("validation", validation), ("test", test))
@@ -102,11 +91,12 @@ def run_pipeline(
     except (OSError, subprocess.CalledProcessError):
         commit = None
     metadata = {
-        **configuration, "run_id": run_id, "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        **configuration, "run_id": run_id, "execution_id": uuid4().hex,
+        "contract_version": CONTRACT_VERSION, "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "input_path": str(input_path.resolve()), "source_commit": commit,
         "source_note": "Source hashes above identify executed code even if the working tree is uncommitted.",
         "periods": periods, "best_iteration_zero_based": int(model.best_iteration),
-        "best_validation_rmse": float(model.best_score), "model_sha256": file_sha256(model_path),
+        "best_validation_rmse": float(model.best_score),
         "input_rows": data.height, "valid_pickups": int(data["pickup_count"].sum()),
         "grid_rows": len(grid), "zero_filled_zone_hours": int(grid.was_missing.sum()),
         "excluded_unseen_zones": sorted(set(data["location_id"].to_list()) - set(zones)),
@@ -119,7 +109,17 @@ def run_pipeline(
         "availability_assumption": "Completed prior-hour aggregates are immediately available; ingestion latency and trip-finalization delay are not modeled",
         "zero_fill_assumption": "Explicit user assertion of complete source coverage; omitted zone-hours mean zero valid recorded pickups, not proof of zero passenger demand",
     }
-    (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    with artifact_directory(output_dir) as staging:
+        model_path = staging / "xgboost.json"
+        model.save_model(model_path)
+        metadata["model_sha256"] = file_sha256(model_path)
+        table.to_csv(staging / "model_comparison.csv", index=False)
+        for name, frame in (("backtest_predictions", backtest), ("future_forecasts", future)):
+            write_predictions(frame, staging / f"{name}.parquet")
+        error_by_zone(backtest).to_csv(staging / "error_by_zone.csv", index=False)
+        save_comparison_plot(backtest, staging / "actual_vs_predicted.html", plot_zone)
+        (staging / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        write_manifest(staging, metadata)
     print(table.to_string(index=False, float_format=lambda value: f"{value:.6f}"))
     print(f"Run {run_id}; outputs: {output_dir.resolve()}")
     return metadata

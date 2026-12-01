@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from src.forecasting import MODEL_VERSION
+from src.forecasting.features import validate_local_hours
 
 OUTPUT_COLUMNS = [
     "location_id", "forecast_hour", "predicted_demand", "model_name",
@@ -40,6 +41,7 @@ def validate_prediction_output(output: pd.DataFrame) -> None:
             raise ValueError(f"{name} must contain datetimes")
         if values.dt.tz is not None or not values.eq(values.dt.floor("h")).all():
             raise ValueError(f"{name} must contain whole timezone-naive NYC local hours")
+        validate_local_hours(pd.DatetimeIndex(values.unique()))
     for name in ("model_name", "model_version", "run_id"):
         if output[name].isna().any() or not output[name].map(lambda value: isinstance(value, str) and bool(value.strip())).all():
             raise ValueError(f"{name} must contain nonempty strings")
@@ -79,6 +81,8 @@ def backtest_output(test: pd.DataFrame, predictions: dict[str, np.ndarray], run_
             "actual_was_missing": test.was_missing.to_numpy(),
         }, columns=OUTPUT_COLUMNS))
     output = pd.concat(outputs, ignore_index=True).sort_values(["forecast_hour", "location_id", "model_name"]).reset_index(drop=True)
+    output["actual_demand"] = output["actual_demand"].astype("float64")
+    output["actual_was_missing"] = output["actual_was_missing"].astype("boolean")
     validate_prediction_output(output)
     return output
 
@@ -89,6 +93,7 @@ def future_output(future: pd.DataFrame, run_id: str) -> pd.DataFrame:
         prediction_kind="future_from_data_cutoff", actual_demand=np.nan,
         actual_was_missing=pd.NA,
     )[OUTPUT_COLUMNS].sort_values(["forecast_hour", "location_id"]).reset_index(drop=True)
+    output["actual_was_missing"] = output["actual_was_missing"].astype("boolean")
     validate_prediction_output(output)
     return output
 
