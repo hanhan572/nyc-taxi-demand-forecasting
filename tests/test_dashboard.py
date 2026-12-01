@@ -164,12 +164,45 @@ def test_app_shows_forecast_run(data_dir, forecast_dir):
     assert not at.error
     assert not any("Forecasts unavailable" in i.value for i in at.info)
     subheaders = [h.value for h in at.subheader]
-    assert "Model performance" in subheaders
-    assert "Holdout backtest: actual vs predicted" in subheaders
-    assert "Forecast after the data cutoff" in subheaders
+    assert "Model performance (held-out periods)" in subheaders
+    assert "1 · Backtest: actual vs predicted (held-out test period)" in subheaders
+    assert "2 · Historical-cutoff forecast" in subheaders
     metrics = next(d.value for d in at.dataframe if "test_mae" in d.value.columns)
     assert metrics["model_name"].tolist() == ["xgboost", "previous_week"]
-    assert any("Dashed = model forecast" in c.value for c in at.caption)
+    infos = " ".join(i.value for i in at.info)
+    assert "Model backtest" in infos
+    assert "Forecast issued 2025-01-09 00:00" in infos and "2025-01-08 23:00" in infos
+    assert "not a live forecast" in infos
+    assert any("Dashed colour = model forecast" in c.value for c in at.caption)
+    assert any("zero-filled" in c.value for c in at.caption)
+
+
+def test_app_provenance_shows_file_name_only(data_dir, forecast_dir):
+    write_forecast_fixture(forecast_dir / "january_2025")
+    at = run_app()
+    table = next(t.value for t in at.table if "Value" in t.value.columns)
+    values = table["Value"].tolist()
+    assert "hourly_demand_fixture.parquet" in values
+    assert not any("/Users/" in v for v in values)
+    assert "run-fixture" in values
+
+
+def test_app_forecast_run_selector_in_sidebar(data_dir, forecast_dir):
+    write_forecast_fixture(forecast_dir / "run_a")
+    write_forecast_fixture(forecast_dir / "run_b")
+    at = run_app()
+    selector = next(s for s in at.sidebar.selectbox if s.label == "Forecast run")
+    assert list(selector.options) == ["run_a", "run_b"]
+    assert selector.value.name == "run_b"
+
+
+def test_app_rejects_backtest_file_as_future(data_dir, forecast_dir):
+    run = forecast_dir / "swapped"
+    write_forecast_fixture(run)
+    (run / "backtest_predictions.parquet").replace(run / "future_forecasts.parquet")
+    at = run_app()
+    assert not at.exception
+    assert any("prediction_kind" in e.value for e in at.error)
 
 
 def test_app_rejects_invalid_forecast(data_dir, forecast_dir):

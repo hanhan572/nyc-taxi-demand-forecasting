@@ -17,6 +17,7 @@ Sources
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -40,6 +41,11 @@ DEFAULT_FORECAST_DIR = Path("artifacts") / "forecasting"
 FUTURE_FORECAST_FILE = "future_forecasts.parquet"
 BACKTEST_FILE = "backtest_predictions.parquet"
 COMPARISON_FILE = "model_comparison.csv"
+METADATA_FILE = "metadata.json"
+MANIFEST_FILE = "manifest.json"
+# prediction_kind values written by src/forecasting (contract taxi-forecast-artifacts-v1)
+FUTURE_KIND = "future_from_data_cutoff"
+BACKTEST_KIND = "rolling_one_step_backtest"
 
 _DEMAND_FILE_PATTERN = re.compile(
     r"^hourly_demand_\d{4}-\d{2}(_to_\d{4}-\d{2})?\.parquet$"
@@ -239,10 +245,14 @@ def _check_non_negative(values: pd.Series, name: str) -> pd.Series:
     return numbers
 
 
-def validate_forecasts(df: pd.DataFrame, require_actuals: bool = False) -> pd.DataFrame:
+def validate_forecasts(
+    df: pd.DataFrame, require_actuals: bool = False, expected_kind: str | None = None
+) -> pd.DataFrame:
     """Validate prediction exports (future forecasts or backtests).
 
     Never fills, shifts, or alters predicted values; invalid files are rejected.
+    When the file carries ``prediction_kind`` it must equal ``expected_kind``, so a
+    backtest file can never be displayed as a future forecast (or vice versa).
     """
     required = FORECAST_COLUMNS + (["actual_demand"] if require_actuals else [])
     missing = [c for c in required if c not in df.columns]
@@ -256,6 +266,14 @@ def validate_forecasts(df: pd.DataFrame, require_actuals: bool = False) -> pd.Da
         raise ValueError("location_id must contain positive integers")
     _check_hours(df["forecast_hour"], "forecast_hour")
 
+    if expected_kind is not None and "prediction_kind" in df.columns:
+        kinds = set(df["prediction_kind"].astype(str).unique())
+        if kinds != {expected_kind}:
+            raise ValueError(f"Expected prediction_kind '{expected_kind}', found {sorted(kinds)}")
+    for name in ("forecast_issue_time", "available_through"):
+        if name in df.columns:
+            _check_hours(df[name], name)
+
     out = df.copy()
     out["predicted_demand"] = _check_non_negative(df["predicted_demand"], "predicted_demand")
     if require_actuals:
@@ -263,6 +281,12 @@ def validate_forecasts(df: pd.DataFrame, require_actuals: bool = False) -> pd.Da
     out["location_id"] = out["location_id"].astype("int64")
     out["forecast_hour"] = out["forecast_hour"].astype("datetime64[ns]")
     out["model_name"] = out["model_name"].astype(str)
+    for name in ("forecast_issue_time", "available_through"):
+        if name in out.columns:
+            out[name] = out[name].astype("datetime64[ns]")
+    for name in ("model_version", "run_id", "prediction_kind"):
+        if name in out.columns:
+            out[name] = out[name].astype(str)
 
     key = ["location_id", "forecast_hour", "model_name"] + (
         ["run_id"] if "run_id" in out.columns else []
@@ -295,31 +319,96 @@ def list_forecast_runs(base: Path | None = None) -> list[Path]:
     return [p for p in candidates if (p / FUTURE_FORECAST_FILE).is_file()]
 
 
+def _read_json(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path.name} is not valid JSON") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} must contain a JSON object")
+    return data
+
+
+def _single(frame: pd.DataFrame, column: str):
+    if column not in frame.columns:
+        return None
+    values = frame[column].dropna().unique()
+    return values[0] if len(values) == 1 else None
+
+
+def build_provenance(future: pd.DataFrame, metadata: dict | None, manifest: dict | None) -> dict:
+    """Display-safe provenance for one run (file names only, no local paths)."""
+    meta = metadata or {}
+    man = manifest or {}
+    issue = _single(future, "forecast_issue_time")
+    through = _single(future, "available_through")
+    periods = meta.get("periods") or man.get("periods") or {}
+    input_path = meta.get("input_path")
+    return {
+        "run_id": _single(future, "run_id") or meta.get("run_id") or man.get("run_id"),
+        "model_version": _single(future, "model_version") or meta.get("model_version"),
+        "contract_version": meta.get("contract_version") or man.get("contract_version"),
+        "forecast_scope": man.get("forecast_scope"),
+        "forecast_issue_time": pd.Timestamp(issue) if issue is not None else None,
+        "available_through": pd.Timestamp(through) if through is not None else None,
+        "horizon_min": int(future["horizon_hours"].min()) if "horizon_hours" in future else None,
+        "horizon_max": int(future["horizon_hours"].max()) if "horizon_hours" in future else None,
+        "forecast_start": future["forecast_hour"].min(),
+        "forecast_end": future["forecast_hour"].max(),
+        "input_file": Path(input_path).name if input_path else None,
+        "input_sha256": meta.get("input_sha256"),
+        "created_at_utc": meta.get("created_at_utc"),
+        "missing_policy": meta.get("missing_policy"),
+        "periods": periods if isinstance(periods, dict) else {},
+        "backtest_setting": meta.get("backtest_setting"),
+        "future_setting": meta.get("future_setting"),
+        "availability_assumption": meta.get("availability_assumption"),
+        "zero_fill_assumption": meta.get("zero_fill_assumption"),
+    }
+
+
 def load_forecast_run(run_dir: Path) -> dict:
     """Load one forecasting run. Future forecasts are required; the rest optional.
 
-    Returns {"future": df, "backtest": df|None, "comparison": df|None, "run_id": str|None}.
+    Returns {"future", "backtest", "comparison", "run_id", "provenance"}.
     """
     run_dir = Path(run_dir)
     future_path = run_dir / FUTURE_FORECAST_FILE
     if not future_path.is_file():
         raise DataNotFoundError(f"No {FUTURE_FORECAST_FILE} in {run_dir}")
-    future = validate_forecasts(pd.read_parquet(future_path))
+    future = validate_forecasts(pd.read_parquet(future_path), expected_kind=FUTURE_KIND)
 
     backtest = None
     if (run_dir / BACKTEST_FILE).is_file():
-        backtest = validate_forecasts(pd.read_parquet(run_dir / BACKTEST_FILE), require_actuals=True)
+        backtest = validate_forecasts(
+            pd.read_parquet(run_dir / BACKTEST_FILE),
+            require_actuals=True, expected_kind=BACKTEST_KIND,
+        )
 
     comparison = None
     if (run_dir / COMPARISON_FILE).is_file():
         comparison = validate_model_comparison(pd.read_csv(run_dir / COMPARISON_FILE))
 
+    metadata = _read_json(run_dir / METADATA_FILE)
+    manifest = _read_json(run_dir / MANIFEST_FILE)
+
     run_ids = future["run_id"].unique().tolist() if "run_id" in future.columns else []
+    run_id = run_ids[0] if len(run_ids) == 1 else None
+    for name, doc in (("metadata.json", metadata), ("manifest.json", manifest)):
+        if run_id and doc and doc.get("run_id") and doc["run_id"] != run_id:
+            raise ValueError(f"{name} run_id {doc['run_id']} does not match predictions ({run_id})")
+    if backtest is not None and run_id and "run_id" in backtest.columns:
+        if set(backtest["run_id"].unique()) != {run_id}:
+            raise ValueError("Backtest predictions come from a different run")
+
     return {
         "future": future,
         "backtest": backtest,
         "comparison": comparison,
-        "run_id": run_ids[0] if len(run_ids) == 1 else None,
+        "run_id": run_id,
+        "provenance": build_provenance(future, metadata, manifest),
     }
 
 

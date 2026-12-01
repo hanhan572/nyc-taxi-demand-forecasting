@@ -212,17 +212,26 @@ def borough_demand(df: pd.DataFrame, zones: pd.DataFrame | None) -> pd.DataFrame
     return out[cols].reset_index(drop=True)
 
 
+OBSERVED_SERIES = "Observed"
+LATER_OBSERVED_SERIES = "Observed after cutoff (not used by model)"
+
+
 def observed_vs_forecast(
     demand: pd.DataFrame,
     forecasts: pd.DataFrame,
     zone_id: int,
     model_name: str,
     history_days: int = 7,
+    include_later_actuals: bool = True,
 ) -> pd.DataFrame:
-    """Long table with separate 'Observed' and 'Forecast (<model>)' series.
+    """Long table with separate observed, forecast and later-observed series.
 
-    Observed values come only from demand data; forecast values only from
-    model output. They are never merged into a single series.
+    - "Observed": recorded pickups before the first forecast hour (model input period).
+    - "Forecast (<model>)": model output only.
+    - "Observed after cutoff (not used by model)": recorded pickups inside the
+      forecast window, if the selected dataset covers it. Shown for comparison;
+      the model never saw these values.
+    Series are never merged; hours without recorded rows are not invented.
     """
     cols = ["time", "series", "pickups"]
     fc = forecasts[
@@ -232,14 +241,20 @@ def observed_vs_forecast(
         return pd.DataFrame(columns=cols)
     fc = fc.rename(columns={"forecast_hour": "time", "predicted_demand": "pickups"})
     fc["series"] = f"Forecast ({model_name})"
+    cutoff, window_end = fc["time"].min(), fc["time"].max()
 
     obs = demand[demand["location_id"] == zone_id][["hour", "pickup_count"]]
     obs = obs.rename(columns={"hour": "time", "pickup_count": "pickups"})
-    window_start = fc["time"].min() - pd.Timedelta(days=history_days)
-    obs = obs[(obs["time"] >= window_start) & (obs["time"] < fc["time"].min())].copy()
-    obs["series"] = "Observed"
+    window_start = cutoff - pd.Timedelta(days=history_days)
+    before = obs[(obs["time"] >= window_start) & (obs["time"] < cutoff)].copy()
+    before["series"] = OBSERVED_SERIES
+    parts = [before, fc]
+    if include_later_actuals:
+        later = obs[(obs["time"] >= cutoff) & (obs["time"] <= window_end)].copy()
+        later["series"] = LATER_OBSERVED_SERIES
+        parts.append(later)
 
-    out = pd.concat([obs, fc], ignore_index=True)
+    out = pd.concat(parts, ignore_index=True)
     out["pickups"] = out["pickups"].astype("float64")
     return out[cols].sort_values(["series", "time"]).reset_index(drop=True)
 

@@ -213,3 +213,27 @@ def test_observed_never_overlaps_forecast_window():
     out = analytics.observed_vs_forecast(demand, forecasts, 161, "xgboost")
     observed = out[out["series"] == "Observed"]
     assert observed["time"].tolist() == [pd.Timestamp("2025-01-07 08:00")]
+
+
+
+def test_later_observations_are_a_separate_series():
+    demand = pd.DataFrame({
+        "location_id": [161] * 4,
+        "hour": pd.to_datetime(["2025-01-31 22:00", "2025-01-31 23:00",
+                                "2025-02-01 00:00", "2025-02-01 01:00"]),
+        "pickup_count": [5, 6, 7, 8],
+    })
+    forecasts = pd.DataFrame({
+        "location_id": [161, 161],
+        "forecast_hour": pd.to_datetime(["2025-02-01 00:00", "2025-02-01 01:00"]),
+        "predicted_demand": [6.5, 7.5],
+        "model_name": ["xgboost", "xgboost"],
+    })
+    out = analytics.observed_vs_forecast(demand, forecasts, 161, "xgboost")
+    by = {name: grp["pickups"].tolist() for name, grp in out.groupby("series")}
+    assert by[analytics.OBSERVED_SERIES] == [5.0, 6.0]
+    assert by[analytics.LATER_OBSERVED_SERIES] == [7.0, 8.0]
+    assert by["Forecast (xgboost)"] == [6.5, 7.5]
+    hidden = analytics.observed_vs_forecast(demand, forecasts, 161, "xgboost",
+                                            include_later_actuals=False)
+    assert analytics.LATER_OBSERVED_SERIES not in set(hidden["series"])
