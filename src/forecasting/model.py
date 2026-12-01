@@ -75,6 +75,11 @@ def recursive_forecast(
     history = history.loc[:, columns].sort_values(["location_id", "hour"]).copy()
     if history.empty or history.duplicated(["location_id", "hour"]).any():
         raise ValueError("History must be nonempty with unique zone-hour keys")
+    if not pd.api.types.is_datetime64_any_dtype(history.hour):
+        raise ValueError("History hours must be datetimes")
+    validate_local_hours(pd.DatetimeIndex(history.hour))
+    if not pd.api.types.is_integer_dtype(history.location_id) or (history.location_id <= 0).any():
+        raise ValueError("History locations must be positive integers")
     counts = history["pickup_count"].to_numpy(dtype=float)
     if not np.isfinite(counts).all() or (counts < 0).any():
         raise ValueError("History counts must be finite and nonnegative")
