@@ -1,5 +1,212 @@
 # Hourly taxi demand forecasting — Steven Xu
 
+## Final-week verified contract — December 1, 2026
+
+Latest main was fetched and inspected at `9ad52e61b9864cc873abfdc8d9826691e853b76a`
+before editing. Its real-data training was reproduced unchanged into
+`artifacts/forecasting/week3_reproduction/main_9ad52e6/`. The final-week branch is
+`codex/week3-forecasting-contracts`; all earlier commits and merged PRs remain intact.
+The initial verified contract was immediately shared with Haoran (`@whraw76`),
+Royce (`@RoyceZhang`), and Haoyan (`@Yan0309`) in
+[handoff issue #11](https://github.com/hanhan572/nyc-taxi-demand-forecasting/issues/11).
+
+### Exact identities, paths, and provenance
+
+| Item | Verified value |
+|---|---|
+| Contract version | `taxi-forecast-artifacts-v1` |
+| Model version | `xgboost-hourly-v1`; baselines `persistence-v1` |
+| Main reproduction run ID | `c89b56cc2a13af3b` |
+| Final run ID | `fb9e99faca78026b` |
+| Final execution ID | `9e6098dfc0e948bbba548d912c5d6ab0` |
+| Producer code commit | `99501ff4177e066392ecd59f7b8b5d9fd4210794` |
+| Executed at UTC | `2026-12-01T05:43:36.974364+00:00` |
+| Input SHA256 | `61e196c260c4be6a05d544e826ecca0b503ca48aaaa36adc65cb407fc7950011` |
+| Model SHA256 | `9376620f0ea9f89e841b5125de8f2f6372037ccf927ae970a1c2868d503df81c` |
+| Final manifest SHA256 | `c28fda906ed922f65542256d16630a986877fe44f0f6e6ea28fa36c7637a7e85` |
+
+Primary directory: **`artifacts/forecasting/final_january_2025/`**. It contains the
+nine artifacts listed in the original output table below, plus `manifest.json`.
+The logical prediction field order is unchanged. `manifest.json` declares file
+hashes/sizes, Parquet row counts, periods, scope and the ordered physical schema.
+Both Parquet prediction exports now use the following explicit Arrow types:
+
+| Fields | Physical type | Nullable |
+|---|---|---|
+| `location_id`, `horizon_hours` | `int64` | No |
+| `forecast_hour`, `forecast_issue_time`, `available_through` | `timestamp[us]`, no timezone | No |
+| `predicted_demand` | `double` | No |
+| `model_name`, `model_version`, `run_id`, `prediction_kind` | `string` / UTF-8 | No |
+| `actual_demand` | `double` | Yes |
+| `actual_was_missing` | `bool` | Yes |
+
+Actuals and zero-fill flags are null for future rows. CSV represents nulls with
+empty fields and booleans with `True`/`False`; `load_predictions()` restores the
+types. Dates remain whole **NYC local wall-time timestamps**, never silently UTC.
+The validator rejects null, off-hour, timezone-aware, ambiguous, and nonexistent
+DST timestamps. Predictions remain finite, nonnegative, and fractional.
+
+Run IDs hash data, configuration, environment and all forecasting Python source
+files, so contract/audit changes produce new IDs even with an identical model.
+Each real execution receives its own UUID and timestamp. The manifest hash above
+identifies this execution; it changes on replay. Source hashes record exact code.
+Hashes detect accidental corruption/mixed runs, not hostile signed attestation.
+
+Publication stages complete files and renames the directory. Failed exports do
+not expose a partial run. **Nonempty output directories are never overwritten**;
+choose new directories for replays. All outputs remain ignored local artifacts.
+A Git pull does not download models or predictions: reproduce the run or transfer
+the complete verified directory separately.
+
+### Reproduced results and limitations
+
+All eight validation/test scores and the fitted model SHA256 are identical to
+the unchanged main reproduction. No hyperparameter, split, baseline, or feature
+definition tuning was performed. The test uses the same 37,440 keys for each model:
+
+| Model | Test MAE | Test RMSE |
+|---|---:|---:|
+| Previous hour | 5.583974 | 18.368629 |
+| Previous day | 6.204567 | 24.900114 |
+| Previous week | 4.736512 | 15.546248 |
+| XGBoost | 3.892264 | 12.036415 |
+
+Training is Jan 8–21, validation Jan 22–25, test Jan 26–31, 2025; Jan 1–7 supplies
+warmup. The 260-zone universe is fixed before validation. These are rolling
+one-hour-ahead **observed-lag backtests**, not a six-day forecast from one origin.
+
+The 6,240 future rows cover February 1, 2025, issued at February 1 00:00 NYC local
+time with `available_through=2025-01-31 23:00` (the last completed hour's label).
+Horizon 1 targets `[00:00,01:00)`; subsequent steps reuse predictions recursively.
+The execution date above is December 2026, while the simulated forecast origin
+is February 2025. **These are not live December 2026 forecasts.** There are no
+future actuals or recursive accuracy claims.
+
+`metrics_by_observation.csv` measures the zero-fill assumption's effect. For
+XGBoost, 19,364 observed test rows have MAE **7.004590**, RMSE **16.704314**;
+18,076 assumed-zero rows have MAE **0.558169**, RMSE **1.075649**. The overall
+score includes both groups. These are measurements of the same frozen model,
+not a replacement holdout or an improved model.
+
+Remaining limits: one short winter holdout; assumed source completeness and
+immediate prior-hour availability; retrospective trip-finalization effects; no
+measured long-horizon accuracy, uncertainty intervals, live feed or cold-start
+zone forecasts; DST rejection under the naive schema. NOAA data now exists in
+the team's pipeline but was not added as a model feature in this reproducibility
+task. No unmeasured weather effect is claimed.
+
+### Consumer handoff
+
+```bash
+export TAXI_ASSISTANT_FORECAST_PATH="$PWD/artifacts/forecasting/final_january_2025/future_forecasts.parquet"
+export DASHBOARD_FORECAST_DIR="$PWD/artifacts/forecasting/final_january_2025"
+```
+
+The assistant defaults to `artifacts/forecasting/future_forecasts.parquet`, which
+differs from this run path; set the explicit file above. The dashboard accepts
+the explicit directory and also discovers direct run children of its default
+artifact parent. Both current main loaders read the real final files and preserve
+their values/run identity. A real-data Streamlit AppTest rendered six tabs and
+four metrics without exceptions/errors. Assistant first/last-row lookups passed;
+out-of-coverage requests returned `not_found`, and backtest rows were excluded.
+No live LLM request was made. Read compatibility is verified; existing consumers
+are not claimed to expose a separate as-of request API or a real-time service.
+
+Verification reports and database mapping files are in
+**`artifacts/forecasting/final_january_2025_verification/`**:
+
+| File | Contents |
+|---|---|
+| `verification.json` | Exact run/manifest/input/model identities, recomputation checks and consumer results |
+| `metrics_recomputed.csv` | All eight scores regenerated from source and saved model |
+| `metrics_by_observation.csv` | Error split into observed and assumed-zero target rows |
+| `model_comparison.html` | Offline MAE/RMSE chart, visually verified |
+| `database_model_metrics.csv` | Four rows; exact SQL columns `model_run_id, model_name, train_start, train_end, evaluation_start, evaluation_end, n_evaluated, mae, rmse, created_at` |
+| `database_model_forecasts.csv` | 6,240 rows; `model_run_id, location_id, forecast_hour, predicted_pickup_count, generated_at` |
+| `database_provenance.json` | Required identity, historical scope, issue time, horizon and source/model hash sidecar |
+
+Haoran's schema uses **TEXT**, not UUID, for `model_run_id`. One bundle contains
+four models; the summary keys are `fb9e99faca78026b:<model_name>:test`. Future rows
+reference only `fb9e99faca78026b:xgboost:test`. Import metrics before forecasts,
+with the zone lookup already loaded. Mapping checks preserve model isolation,
+foreign-key identity, uniqueness, half-open windows, fractional predictions and
+UTC execution timestamps. Baseline `train_*` columns describe the common
+experiment window, not fitted baseline weights.
+
+SQL tables do not retain kind, issue time, horizon or hashes. **Retain the sidecar
+and original manifest; `generated_at` is execution time, not forecast issue time.**
+No SQL or teammate module was modified. Docker's daemon was stopped, so a live
+PostgreSQL import was not executed; the six existing opt-in PostgreSQL tests remain
+skipped. CSV mapping verification must not be described as database runtime proof.
+
+### Step-by-step reproduction and verification
+
+Use the existing Python 3.11.16 environment and unchanged pinned forecasting
+dependencies. If input is missing, run the unchanged ingestion/transformation
+commands below. These commands create new replay paths and preserve the final run:
+
+```bash
+git status
+git branch --show-current
+.venv/bin/python -m src.forecasting.train \
+  --input data/processed/hourly_demand_2025-01.parquet \
+  --missing-policy zero --validation-start 2025-01-22 --test-start 2025-01-26 \
+  --horizon-hours 24 --output-dir artifacts/forecasting/replay_january_2025
+.venv/bin/python -m src.forecasting.verify \
+  --run-dir artifacts/forecasting/replay_january_2025 \
+  --input data/processed/hourly_demand_2025-01.parquet \
+  --report-dir artifacts/forecasting/replay_january_2025_verification \
+  --reference-dir artifacts/forecasting/final_january_2025 --check-consumers
+.venv/bin/python -m pytest tests/test_forecasting*.py -q
+.venv/bin/python -m pytest -q
+.venv/bin/python -m compileall -q src tests dags
+open artifacts/forecasting/final_january_2025/actual_vs_predicted.html
+open artifacts/forecasting/final_january_2025_verification/model_comparison.html
+```
+
+Choose different new replay paths if those already exist. Verification requires
+the exact producer source hashes; check out its source revision for an older run.
+Expected: unchanged numerical scores, `status=passed`, **77 forecasting tests
+passed**, and **258 total tests passed, 6 skipped**. Run/model identities reproduce
+on the recorded environment; execution IDs/timestamps and manifest hashes vary.
+
+The complete verifier is `src/forecasting/verify.py`; contract/publication code
+is `src/forecasting/artifacts.py`. The audit verifies every saved-model test
+prediction, all baseline/validation scores, every recursive forecast, CSV/Parquet
+equivalence, actual/zero-fill flags, error-by-zone summaries, source/input hashes,
+pre-issue availability, and downstream readers. Tests also alter plausible metrics,
+predictions, periods, input, keys, metadata and manifest scope to ensure that file
+hashes alone do not mask semantic corruption.
+
+Complete direct-loading example (no retraining, PostgreSQL or LLM required):
+
+```python
+from pathlib import Path
+from src.forecasting.artifacts import load_artifact_run, lookup_available_forecast
+
+bundle = load_artifact_run(Path("artifacts/forecasting/final_january_2025"))
+assert bundle["metadata"]["run_id"] == "fb9e99faca78026b"
+row = lookup_available_forecast(
+    bundle["future"], 161, "2025-02-01 00:00", as_of="2025-02-01 00:00"
+)
+assert row["prediction_kind"] == "future_from_data_cutoff"
+assert lookup_available_forecast(
+    bundle["future"], 161, "2026-12-01 00:00", as_of="2026-12-01 00:00"
+) is None
+print(row["run_id"], row["predicted_demand"])
+```
+
+Expected: `fb9e99faca78026b 109.3299789428711`. Before each future commit, inspect
+`git status`/`git diff`, run applicable tests, stage explicit owned paths, review
+`git diff --cached`, commit meaningful work, and push the final-week branch.
+No force-push, amend, rebase, squash, main-branch commit, or automatic merge is used.
+
+## Week 2 implementation and historical evidence
+
+The methods, numbers and historical run paths below retain the original Week 2
+record. Use the final-week commands above for the current handoff; completed run
+directories must now be preserved rather than overwritten.
+
 ## Objective and implementation scope
 
 Predict the number of valid recorded yellow-taxi pickups in one zone during
@@ -248,8 +455,9 @@ The evaluation period is saved in metadata. Output validation checks column
 order, keys, nonnegative finite predictions, integer IDs/horizons, timestamps,
 issue-time/horizon consistency, and separation of backtests and future actuals.
 CSV timestamps have no UTC offset; consumers must retain the declared NYC
-local-time interpretation. The assistant currently uses its own mock contract;
-this work does not change it or imply it already consumes these forecasts.
+local-time interpretation. The original Week 2 forecasting contribution did not
+verify assistant integration. Current real-artifact consumer verification is
+documented in the final-week handoff above; teammate modules remain unchanged.
 
 ## Reproduce step by step
 
@@ -309,9 +517,9 @@ different library versions, CPU platforms, or source revisions is not assumed.
    ```
 
    Expected: eight result rows matching the table above on the tested
-   environment, followed by a run ID and artifact directory. Re-running into
-   the same directory replaces that run's generated outputs; choose a distinct
-   `--output-dir` to retain comparisons. View the plot in a browser:
+   environment, followed by a run ID and artifact directory. The final-week
+   module rejects nonempty output directories; choose a new `--output-dir` to
+   retain earlier runs. View the historical plot in a browser:
 
    ```bash
    open artifacts/forecasting/january_2025/actual_vs_predicted.html
