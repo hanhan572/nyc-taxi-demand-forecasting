@@ -1,0 +1,161 @@
+{
+  "historical": {
+    "path": "data/processed/hourly_demand_2025-01_to_2025-03.parquet",
+    "sha256": "20ca059d67a1385fe6e098c2e83014a0835924be25b0d67a98548baf88044f41",
+    "months": [
+      "2025-01",
+      "2025-02",
+      "2025-03"
+    ],
+    "zone_hour_rows": 321886,
+    "recorded_pickups": 11197642
+  },
+  "forecast": {
+    "path": "artifacts/forecasting/week3_assistant_demo/future_forecasts.parquet",
+    "sha256": "85134004e75de6349eaca74f47a49a17bde187692a06dec50260053577221841",
+    "run_id": "cff72a5f4925b5ce",
+    "model_version": "xgboost-hourly-v1",
+    "input_sha256": "ea329256c51325d33e304caa0fb4b89367c17c83861775e981c8281cbb754f66",
+    "forecast_hours": 24
+  },
+  "verification": [
+    "Public Python and offline CLI query dictionaries agreed for all cases.",
+    "The two historical results matched counts from the underlying TLC trip Parquet.",
+    "The positive forecast matched the sibling export CSV.",
+    "The out-of-coverage query returned no prediction even with a historical row available."
+  ],
+  "examples": [
+    {
+      "question": "Which three TLC zones had the most recorded pickups from 6 to 7 p.m. on March 14, 2025, NYC time?",
+      "tool": "get_high_demand_zones",
+      "arguments": {
+        "start_hour": "2025-03-14T18:00:00-04:00",
+        "end_hour": "2025-03-14T19:00:00-04:00",
+        "limit": 3
+      },
+      "response": {
+        "status": "ok",
+        "code": null,
+        "answer": "Observed historical pickups from 2025-03-14T18:00:00-04:00 to 2025-03-14T19:00:00-04:00 (end exclusive)\n- Zone 161 had 569 pickups across 1 observed hourly bucket.\n- Zone 237 had 489 pickups across 1 observed hourly bucket.\n- Zone 236 had 448 pickups across 1 observed hourly bucket.",
+        "results": [
+          {
+            "source": "historical",
+            "timezone": "America/New_York",
+            "start_hour": "2025-03-14T18:00:00-04:00",
+            "end_hour": "2025-03-14T19:00:00-04:00",
+            "zones": [
+              {
+                "location_id": 161,
+                "pickup_count": 569,
+                "observed_hours": 1
+              },
+              {
+                "location_id": 237,
+                "pickup_count": 489,
+                "observed_hours": 1
+              },
+              {
+                "location_id": 236,
+                "pickup_count": 448,
+                "observed_hours": 1
+              }
+            ],
+            "status": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "question": "Compare observed pickups in zones 161 and 236 from February 28 at 11 p.m. to March 1 at 1 a.m. in 2025, NYC time.",
+      "tool": "compare_zones",
+      "arguments": {
+        "location_ids": [
+          161,
+          236
+        ],
+        "start_hour": "2025-02-28T23:00:00-05:00",
+        "end_hour": "2025-03-01T01:00:00-05:00"
+      },
+      "response": {
+        "status": "ok",
+        "code": null,
+        "answer": "Observed historical pickups from 2025-02-28T23:00:00-05:00 to 2025-03-01T01:00:00-05:00 (end exclusive)\n- Zone 161 had 470 pickups across 2 observed hourly buckets.\n- Zone 236 had 165 pickups across 2 observed hourly buckets.",
+        "results": [
+          {
+            "source": "historical",
+            "timezone": "America/New_York",
+            "start_hour": "2025-02-28T23:00:00-05:00",
+            "end_hour": "2025-03-01T01:00:00-05:00",
+            "zones": [
+              {
+                "location_id": 161,
+                "pickup_count": 470,
+                "observed_hours": 2
+              },
+              {
+                "location_id": 236,
+                "pickup_count": 165,
+                "observed_hours": 2
+              }
+            ],
+            "missing_location_ids": [],
+            "status": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "question": "What did the model forecast for zone 161 at midnight on February 1, 2025, NYC time?",
+      "tool": "get_forecast",
+      "arguments": {
+        "location_id": 161,
+        "forecast_hour": "2025-02-01T00:00:00-05:00"
+      },
+      "response": {
+        "status": "ok",
+        "code": null,
+        "answer": "Model forecast for zone 161 at 2025-02-01T00:00:00-05:00\n104.2055435180664 predicted pickups (issued at 2025-02-01T00:00:00 NYC local time).\nHistorical-cutoff demonstration · xgboost xgboost-hourly-v1 · run cff72a5f4925b5ce.",
+        "results": [
+          {
+            "location_id": 161,
+            "forecast_hour": "2025-02-01T00:00:00-05:00",
+            "model_name": "xgboost",
+            "model_version": "xgboost-hourly-v1",
+            "run_id": "cff72a5f4925b5ce",
+            "prediction_kind": "future_from_data_cutoff",
+            "forecast_issue_time": "2025-02-01T00:00:00",
+            "available_through": "2025-01-31T23:00:00",
+            "horizon_hours": 1,
+            "predicted_pickups": 104.2055435180664,
+            "source": "model_forecast",
+            "timezone": "America/New_York",
+            "status": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "question": "Is there a model forecast for zone 161 at 6 p.m. on March 14, 2025, NYC time?",
+      "tool": "get_forecast",
+      "arguments": {
+        "location_id": 161,
+        "forecast_hour": "2025-03-14T18:00:00-04:00"
+      },
+      "response": {
+        "status": "not_found",
+        "code": "not_found",
+        "answer": "Model forecast for zone 161 at 2025-03-14T18:00:00-04:00\nNo model forecast for this zone and hour.",
+        "results": [
+          {
+            "source": "model_forecast",
+            "timezone": "America/New_York",
+            "location_id": 161,
+            "forecast_hour": "2025-03-14T18:00:00-04:00",
+            "status": "not_found",
+            "message": "No model forecast for this zone and hour."
+          }
+        ]
+      }
+    }
+  ]
+}

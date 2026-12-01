@@ -118,3 +118,79 @@ limited to recorded yellow-taxi trips and do not measure passenger intent or
 earnings. Use TLC IDs for deterministic lookups.
 
 [OpenAI Docs on function calling](https://developers.openai.com/api/docs/guides/function-calling)
+
+## Reproduce the real-data demo
+
+Run these commands from the repository root in a Python 3.11 or 3.12 virtual
+environment. The January–March historical Parquet contains 321,886 zone-hour
+rows and 11,197,642 valid recorded pickups. The model run uses January input
+and covers the first 24 hours of February 1, 2025, NYC time.
+
+```bash
+python -m pip install -r requirements.txt
+python -m src.ingestion.download_multiple_months --year 2025 --months 1 2 3
+python -m src.transformation.process_multiple_months --year 2025 --months 1 2 3
+python -m src.forecasting.train \
+  --input data/processed/hourly_demand_2025-01.parquet \
+  --missing-policy zero --validation-start 2025-01-22 --test-start 2025-01-26 \
+  --horizon-hours 24 --output-dir artifacts/forecasting/week3_assistant_demo
+
+export TAXI_ASSISTANT_HISTORICAL_PATH=data/processed/hourly_demand_2025-01_to_2025-03.parquet
+export TAXI_ASSISTANT_FORECAST_PATH=artifacts/forecasting/week3_assistant_demo/future_forecasts.parquet
+
+python -m src.assistant.agent --query get_high_demand_zones \
+  '{"start_hour":"2025-03-14T18:00:00-04:00","end_hour":"2025-03-14T19:00:00-04:00","limit":3}'
+python -m src.assistant.agent --query compare_zones \
+  '{"location_ids":[161,236],"start_hour":"2025-02-28T23:00:00-05:00","end_hour":"2025-03-01T01:00:00-05:00"}'
+python -m src.assistant.agent --query get_forecast \
+  '{"location_id":161,"forecast_hour":"2025-02-01T00:00:00-05:00"}'
+python -m src.assistant.agent --query get_forecast \
+  '{"location_id":161,"forecast_hour":"2025-03-14T18:00:00-04:00"}'
+```
+
+`python -m src.assistant.agent --demo` also runs the deterministic Week 2
+demo against whichever paths are configured. On macOS ARM64, XGBoost may
+require an OpenMP runtime. See the [environment used for verification](assistant_implementation.md#verification).
+
+| Driver question | Verified answer |
+|---|---|
+| Which TLC zones were busiest on March 14, 2025, from 6 to 7 p.m.? | Zones 161, 237 and 236 recorded 569, 489 and 448 pickups, respectively. |
+| Compare zones 161 and 236 from 11 p.m. February 28 to 1 a.m. March 1. | Zone 161 recorded 470 pickups and zone 236 recorded 165, each across two observed hourly buckets. |
+| What did the model predict for zone 161 at midnight February 1? | XGBoost run `cff72a5f4925b5ce` predicted `104.2055435180664` pickups. It issued at 00:00 NYC time using observations through the hour that started January 31 at 23:00. |
+| Is there a model forecast for zone 161 at 6 p.m. March 14? | `not_found`. The same zone and hour have an observation in the historical dataset, which the forecast lookup does not use. |
+
+The [verification record](assistant_week3_evidence.json) contains the exact
+arguments, complete responses and artifact SHA-256 values. The Python and CLI
+lookups agreed. Historical counts were separately checked against the TLC trip
+files using the ETL validity rules. The positive forecast also matched the
+run's CSV export. Model training environments can produce different values.
+
+## Local verification
+
+```bash
+env -u OPENAI_API_KEY python -m pytest -q tests/test_assistant*.py
+env -u OPENAI_API_KEY python -m pytest -q
+python -m compileall -q src tests dags
+python -m src.dashboard.smoke_check
+```
+
+- 75 Assistant tests passed. Coverage includes the producer's forecast
+  exporter, metadata validation, path configuration, missing files and
+  credentials, out-of-range and backtest results, and mocked provider errors.
+- 244 repository tests passed and six opt-in PostgreSQL tests were skipped
+  without a database URL. Syntax checks and the existing six-tab Dashboard
+  smoke check passed. The Dashboard smoke check covers its current UI on `main`.
+- A standalone Streamlit `AppTest` displayed the real cross-month comparison
+  and the real model prediction through `query_demand`, with no API key.
+- The live Responses path was tested with mocked SDK calls. This environment
+  had no `OPENAI_API_KEY` for an authenticated request.
+
+## Royce’s 75-second video segment
+
+| Segment time | On screen | Narration |
+|---|---|---|
+| 0:00–0:12 | Driver Assistant and the two input artifacts | “The driver assistant answers questions from two sources. Validated TLC records provide observed pickups, and a saved XGBoost run provides forecasts. Both lookups work offline.” |
+| 0:12–0:28 | March 14 ranking | “For six to seven p.m. on March fourteenth, the three busiest pickup zones were 161, 237, and 236, with 569, 489, and 448 recorded pickups. Those numbers come from the processed TLC file.” |
+| 0:28–0:43 | Two-hour comparison | “We can also compare zones across midnight. From eleven p.m. February twenty-eighth to one a.m. March first, zone 161 recorded 470 pickups and zone 236 recorded 165. Both totals cover two observed hours.” |
+| 0:43–1:05 | February 1 prediction and run ID | “For midnight on February first, the exported model predicted about 104.2 pickups in zone 161. The answer includes the run ID and issue time. Midnight was the historical cutoff, and the latest observed input hour began at eleven p.m.” |
+| 1:05–1:15 | March 14 `not_found` response | “That run has no March forecast. Even when historical pickups exist, the forecast tool reports no match. The optional language model selects the tool, and our code renders the numbers.” |

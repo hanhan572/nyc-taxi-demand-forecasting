@@ -110,7 +110,8 @@ def _render_result(result: dict) -> str:
         lines.append(result["message"])
     lines.extend(
         f"- Zone {row['location_id']} had {row['pickup_count']} pickups across "
-        f"{row['observed_hours']} observed hourly buckets."
+        f"{row['observed_hours']} observed hourly "
+        f"{'bucket' if row['observed_hours'] == 1 else 'buckets'}."
         for row in result["zones"]
     )
     if result.get("missing_location_ids"):
