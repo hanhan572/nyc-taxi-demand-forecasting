@@ -5,3 +5,7 @@ streamlit>=1.40
 pandas>=2.0
 numpy>=1.26
 pyarrow>=14
+# Assistant integration (src/assistant): polars for offline lookups,
+# openai only for the optional natural-language mode (key via env var at runtime).
+polars>=1.0
+openai>=1.0

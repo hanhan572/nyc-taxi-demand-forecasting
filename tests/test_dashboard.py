@@ -233,7 +233,33 @@ def test_app_forecast_zone_not_in_run(data_dir, forecast_dir):
     assert any("no predictions for the zones selected" in w.value for w in at.warning)
 
 
-def test_app_assistant_section_is_labeled(data_dir):
+def test_app_assistant_demo_uses_real_api(data_dir, forecast_dir):
+    write_forecast_fixture(forecast_dir / "run")
     at = run_app()
-    assert any("not connected" in i.value for i in at.info)
-    assert any("MOCK values" in w.value for w in at.warning)
+    at.button(key="demo_2").click().run()          # forecast for zone 161, Feb 1 00:00
+    response = at.session_state["assistant_response"]
+    assert not at.exception
+    assert response["status"] == "not_found"       # fixture run covers Jan 9 only
+    at.button(key="assistant_run").click().run()   # default structured lookup
+    assert at.session_state["assistant_response"]["status"] in {"ok", "not_found"}
+    assert not any("MOCK" in w.value for w in at.warning)
+
+
+def test_app_assistant_question_without_api_key(data_dir, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    at = run_app()
+    at.text_input(key="assistant_question").input("Which zones were busiest?").run()
+    at.button(key="assistant_ask").click().run()
+    assert not at.exception
+    response = at.session_state["assistant_response"]
+    assert (response["status"], response["code"]) == ("unavailable", "missing_api_key")
+    assert any("Status: **unavailable**" in w.value for w in at.warning)
+
+
+def test_app_assistant_module_missing(data_dir, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "src.assistant.agent", None)  # import now fails
+    at = run_app()
+    at.button(key="demo_0").click().run()
+    assert not at.exception
+    assert at.session_state["assistant_response"]["code"] == "assistant_unavailable"

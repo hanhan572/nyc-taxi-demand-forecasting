@@ -15,6 +15,7 @@ Model output is read from $DASHBOARD_FORECAST_DIR (default: ./artifacts/forecast
 from __future__ import annotations
 
 import inspect
+import os
 import sys
 from pathlib import Path
 
@@ -29,6 +30,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.dashboard import analytics  # noqa: E402
+from src.dashboard import assistant_client as ac  # noqa: E402
 from src.dashboard.data_loader import (  # noqa: E402
     BACKTEST_FILE,
     COMPARISON_FILE,
@@ -417,36 +419,98 @@ def render_forecast(demand: pd.DataFrame, zone_ids, labels, dataset_name: str, r
     st.caption(" ".join(notes))
 
 
-def render_assistant():
-    st.markdown("### 🤖 LLM Driver Assistant")
-    st.info(
-        "**Live LLM chat is not connected to the dashboard yet.** "
-        "The dashboard does not call any external API and needs no API key."
-    )
-    try:
-        from src.assistant.tools import get_high_demand_zones
-    except Exception as exc:  # module missing in image, or import error
-        st.warning(f"Assistant module not available in this environment ({type(exc).__name__}).")
-        return
+STATUS_BOX = {
+    "ok": st.success, "not_found": st.info, "clarification": st.info,
+    "unavailable": st.warning, "error": st.error,
+}
 
-    st.markdown("**Offline tool preview** (from `src/assistant/tools.py`)")
-    st.warning(
-        "These numbers are **MOCK values** hard-coded in the assistant module for testing. "
-        "They are NOT model predictions and NOT real demand."
+
+def show_assistant_response(response: dict):
+    box = STATUS_BOX.get(response.get("status"), st.info)
+    code = f" · `{response['code']}`" if response.get("code") else ""
+    box(f"Status: **{response.get('status')}**{code}")
+    st.text(response.get("answer", ""))
+    labels = ac.source_labels(response)
+    if labels:
+        st.caption("Source: " + " · ".join(labels))
+    if response.get("results"):
+        with st.expander("Structured result (JSON)"):
+            st.json(response["results"])
+
+
+def _hour_picker(key: str, label: str, default_day, default_hour: int):
+    c1, c2 = st.columns([2, 1])
+    day = c1.date_input(f"{label} date", value=default_day, key=f"{key}_day")
+    hour = c2.selectbox(f"{label} hour (NYC)", list(range(24)), index=default_hour,
+                        key=f"{key}_hour", format_func=lambda h: f"{h:02d}:00")
+    return day, hour
+
+
+def render_assistant(dataset_path: Path, run_dir, zone_ids, labels, default_day):
+    st.markdown("### 🤖 LLM Driver Assistant")
+    st.caption(
+        "Answers come from the Assistant module (`src/assistant`). Numbers are read from the "
+        f"selected dataset `{dataset_path.name}` and, for forecasts, from the selected run"
+        + (f" `{run_dir.name}`" if run_dir is not None else " (none selected)")
+        + ". The language model only chooses which lookup to run; it never produces the numbers."
     )
-    hour = st.selectbox(
-        "Mock forecast hour",
-        ["2026-11-23T18:00:00-05:00", "2026-11-23T19:00:00-05:00"],
-    )
-    try:
-        result = get_high_demand_zones(hour, 3)
-    except Exception as exc:
-        st.error(f"Assistant tool error: {exc}")
-        return
-    if result.get("status") == "ok":
-        st.dataframe(pd.DataFrame(result["zones"]), hide_index=True, **TABLE_WIDTH)
-    else:
-        st.write(result)
+    historical_path = dataset_path
+    forecast_path = (run_dir / FUTURE_FORECAST_FILE) if run_dir is not None \
+        else get_forecast_dir() / FUTURE_FORECAST_FILE
+
+    # --- Demo questions (verified in docs/assistant_week3.md) ---
+    st.markdown("**Demo questions** (one click, offline)")
+    cols = st.columns(2)
+    for i, demo in enumerate(ac.DEMO_QUESTIONS):
+        if cols[i % 2].button(demo["label"], key=f"demo_{i}"):
+            st.session_state["assistant_response"] = ac.run_query(
+                demo["tool"], demo["arguments"], historical_path, forecast_path)
+
+    # --- Structured lookup ---
+    with st.expander("Structured lookup (offline, no API key)", expanded=False):
+        tool = st.selectbox("Lookup", list(ac.TOOL_LABELS), format_func=ac.TOOL_LABELS.get,
+                            key="assistant_tool")
+        zone_options = sorted(labels)
+        default_zone = zone_ids[0] if zone_ids else zone_options[0]
+        try:
+            if tool in ("get_hourly_demand", "get_forecast"):
+                zone = st.selectbox("Zone", zone_options, index=zone_options.index(default_zone),
+                                    format_func=lambda z: labels[z], key="assistant_zone")
+                hour = _hour_picker("assistant_hour", "Hour", default_day, 18)
+                request = ac.build_request(tool, zone=zone, hour=hour)
+            else:
+                window_start = _hour_picker("assistant_start", "Start", default_day, 18)
+                window_end = _hour_picker("assistant_end", "End (exclusive)", default_day, 19)
+                if tool == "compare_zones":
+                    zones = st.multiselect("Zones", zone_options, default=zone_ids[:3],
+                                           format_func=lambda z: labels[z], key="assistant_zones")
+                    request = ac.build_request(tool, zones=zones, start=window_start, end=window_end)
+                else:
+                    limit = st.number_input("Number of zones", 1, 10, 3, key="assistant_limit")
+                    request = ac.build_request(tool, start=window_start, end=window_end, limit=limit)
+        except ValueError as exc:
+            request = None
+            st.warning(str(exc))
+        if st.button("Run lookup", key="assistant_run", disabled=request is None):
+            st.session_state["assistant_response"] = ac.run_query(
+                *request, historical_path, forecast_path)
+
+    # --- Optional natural-language mode ---
+    with st.expander("Ask in natural language (optional, uses the OpenAI API)", expanded=False):
+        if not os.getenv("OPENAI_API_KEY"):
+            st.caption("`OPENAI_API_KEY` is not set in this environment, so this mode will report "
+                       "itself unavailable. Set it in your shell before starting Streamlit; never "
+                       "put keys in files or the repository.")
+        question = st.text_input("Question", key="assistant_question",
+                                 placeholder="Which zones were busiest on March 14 from 6 to 7 p.m.?")
+        if st.button("Ask", key="assistant_ask"):
+            st.session_state["assistant_response"] = ac.run_question(
+                question, historical_path, forecast_path)
+
+    response = st.session_state.get("assistant_response")
+    if response:
+        st.markdown("**Answer**")
+        show_assistant_response(response)
 
 
 # ---------------------------------------------------------------------------
@@ -544,7 +608,7 @@ def main():
                 render_forecast(demand, zone_ids, labels, path.name, run_dir)
 
     with tabs[5]:
-        render_assistant()
+        render_assistant(path, run_dir, zone_ids, labels, end)
 
 
 main()
