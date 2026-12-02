@@ -88,8 +88,8 @@ The Week 2 CLI still emits the individual query dictionaries in offline mode.
   contains `location_id`, `pickup_count`, and `observed_hours`. Missing buckets
   are excluded, and explicit zero counts are preserved. Rankings sort by
   decreasing pickups and increasing location ID on ties.
-- Forecasts read the [existing exporter contract](forecasting_implementation.md)
-  on `main` at `f3ff136`. Lookup requires a unique `future_from_data_cutoff`
+- Forecasts read the [team's final exporter contract](forecasting_implementation.md#consumer-handoff).
+  Lookup requires a unique `future_from_data_cutoff`
   row for the zone and target. It preserves the run ID, model version, and
   forecast issue time. The `forecast_hour` selector carries an offset.
   `forecast_issue_time` and `available_through` are offset-free NYC wall-clock
@@ -100,9 +100,10 @@ The Week 2 CLI still emits the individual query dictionaries in offline mode.
   exports can omit the pair.
 - The model forecast is a historical-cutoff demonstration. The assistant
   reads a precomputed output and reports its coverage as provided. Backtest rows
-  and historical observations are ineligible as forecasts. The local evidence
-  uses a January run of the shared exporter, which Haoyan can replace with a
-  compatible Steven export by passing its `future_forecasts.parquet` path.
+  and historical observations are ineligible as forecasts. The demo uses
+  Steven's `final_january_2025_r2` run from [handoff issue #11](https://github.com/hanhan572/nyc-taxi-demand-forecasting/issues/11).
+  Point both consumers at that run using `TAXI_ASSISTANT_FORECAST_PATH` and
+  `DASHBOARD_FORECAST_DIR`, respectively.
 
 ## Security and limitations
 
@@ -121,22 +122,40 @@ earnings. Use TLC IDs for deterministic lookups.
 
 ## Reproduce the real-data demo
 
-Run these commands from the repository root in a Python 3.11 or 3.12 virtual
-environment. The January–March historical Parquet contains 321,886 zone-hour
-rows and 11,197,642 valid recorded pickups. The model run uses January input
-and covers the first 24 hours of February 1, 2025, NYC time.
+Run from the repository root with Python 3.11.16 and the pinned forecasting
+dependencies. The January–March historical Parquet contains 321,886 zone-hour
+rows and 11,197,642 valid recorded pickups. Generate the canonical January
+forecast input after the multi-month ETL. Polars thread count affects Parquet
+bytes, so use 10 threads for this export and check the full input hash before
+training. The model run covers the first 24 hours of February 1, 2025, NYC time.
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -r src/forecasting/requirements.txt
 python -m src.ingestion.download_multiple_months --year 2025 --months 1 2 3
 python -m src.transformation.process_multiple_months --year 2025 --months 1 2 3
+POLARS_MAX_THREADS=10 python -m src.transformation.clean_taxi_data --year 2025 --month 1
+printf '%s  %s\n' \
+  61e196c260c4be6a05d544e826ecca0b503ca48aaaa36adc65cb407fc7950011 \
+  data/processed/hourly_demand_2025-01.parquet | shasum -a 256 -c - && \
 python -m src.forecasting.train \
   --input data/processed/hourly_demand_2025-01.parquet \
   --missing-policy zero --validation-start 2025-01-22 --test-start 2025-01-26 \
-  --horizon-hours 24 --output-dir artifacts/forecasting/week3_assistant_demo
+  --horizon-hours 24 --output-dir artifacts/forecasting/final_january_2025_r2
 
+python -m src.forecasting.verify \
+  --run-dir artifacts/forecasting/final_january_2025_r2 \
+  --input data/processed/hourly_demand_2025-01.parquet \
+  --report-dir artifacts/forecasting/assistant_january_2025_verification --check-consumers
+```
+
+The output paths above assume a fresh checkout with no local run or report at
+those locations. For a new replay, choose new paths and point the consumers at
+the replay. An existing verified `final_january_2025_r2` bundle can be reused.
+
+```bash
 export TAXI_ASSISTANT_HISTORICAL_PATH=data/processed/hourly_demand_2025-01_to_2025-03.parquet
-export TAXI_ASSISTANT_FORECAST_PATH=artifacts/forecasting/week3_assistant_demo/future_forecasts.parquet
+export TAXI_ASSISTANT_FORECAST_PATH=artifacts/forecasting/final_january_2025_r2/future_forecasts.parquet
+export DASHBOARD_FORECAST_DIR=artifacts/forecasting/final_january_2025_r2
 
 python -m src.assistant.agent --query get_high_demand_zones \
   '{"start_hour":"2025-03-14T18:00:00-04:00","end_hour":"2025-03-14T19:00:00-04:00","limit":3}'
@@ -156,14 +175,15 @@ require an OpenMP runtime. See the [environment used for verification](assistant
 |---|---|
 | Which TLC zones were busiest on March 14, 2025, from 6 to 7 p.m.? | Zones 161, 237 and 236 recorded 569, 489 and 448 pickups, respectively. |
 | Compare zones 161 and 236 from 11 p.m. February 28 to 1 a.m. March 1. | Zone 161 recorded 470 pickups and zone 236 recorded 165, each across two observed hourly buckets. |
-| What did the model predict for zone 161 at midnight February 1? | XGBoost run `cff72a5f4925b5ce` predicted `104.2055435180664` pickups. It issued at 00:00 NYC time using observations through the hour that started January 31 at 23:00. |
+| What did the model predict for zone 161 at midnight February 1? | XGBoost run `dc7f1d96710596fd` predicted `109.3299789428711` pickups. It issued at 00:00 NYC time using observations through the hour that started January 31 at 23:00. |
 | Is there a model forecast for zone 161 at 6 p.m. March 14? | `not_found`. The same zone and hour have an observation in the historical dataset, which the forecast lookup does not use. |
 
 The [verification record](assistant_week3_evidence.json) contains the exact
 arguments, complete responses and artifact SHA-256 values. The Python and CLI
 lookups agreed. Historical counts were separately checked against the TLC trip
 files using the ETL validity rules. The positive forecast also matched the
-run's CSV export. Model training environments can produce different values.
+run's CSV export. The replay matched the team handoff's run ID, input hash,
+model hash, and Q3 value. It has its own execution ID and manifest hash.
 
 ## Local verification
 
@@ -177,9 +197,10 @@ python -m src.dashboard.smoke_check
 - 75 Assistant tests passed. Coverage includes the producer's forecast
   exporter, metadata validation, path configuration, missing files and
   credentials, out-of-range and backtest results, and mocked provider errors.
-- 244 repository tests passed and six opt-in PostgreSQL tests were skipped
-  without a database URL. Syntax checks and the existing six-tab Dashboard
-  smoke check passed. The Dashboard smoke check covers its current UI on `main`.
+- On base commit `072756f`, 274 repository tests passed and six opt-in
+  PostgreSQL tests were skipped without a database URL. Syntax checks passed.
+  The artifact verifier reproduced all 6,240 future predictions and passed
+  its Dashboard and Assistant reader checks on the canonical replay.
 - A standalone Streamlit `AppTest` displayed the real cross-month comparison
   and the real model prediction through `query_demand`, with no API key.
 - The live Responses path was tested with mocked SDK calls. This environment
@@ -192,5 +213,5 @@ python -m src.dashboard.smoke_check
 | 0:00–0:12 | Driver Assistant and the two input artifacts | “The driver assistant answers questions from two sources. Validated TLC records provide observed pickups, and a saved XGBoost run provides forecasts. Both lookups work offline.” |
 | 0:12–0:28 | March 14 ranking | “For six to seven p.m. on March fourteenth, the three busiest pickup zones were 161, 237, and 236, with 569, 489, and 448 recorded pickups. Those numbers come from the processed TLC file.” |
 | 0:28–0:43 | Two-hour comparison | “We can also compare zones across midnight. From eleven p.m. February twenty-eighth to one a.m. March first, zone 161 recorded 470 pickups and zone 236 recorded 165. Both totals cover two observed hours.” |
-| 0:43–1:05 | February 1 prediction and run ID | “For midnight on February first, the exported model predicted about 104.2 pickups in zone 161. The answer includes the run ID and issue time. Midnight was the historical cutoff, and the latest observed input hour began at eleven p.m.” |
+| 0:43–1:05 | February 1 prediction and run ID | “For midnight on February first, the exported model predicted about 109.3 pickups in zone 161. The answer includes the run ID and issue time. Midnight was the historical cutoff, and the latest observed input hour began at eleven p.m.” |
 | 1:05–1:15 | March 14 `not_found` response | “That run has no March forecast. Even when historical pickups exist, the forecast tool reports no match. The optional language model selects the tool, and our code renders the numbers.” |

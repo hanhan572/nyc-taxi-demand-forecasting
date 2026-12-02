@@ -11,18 +11,35 @@
     "recorded_pickups": 11197642
   },
   "forecast": {
-    "path": "artifacts/forecasting/week3_assistant_demo/future_forecasts.parquet",
-    "sha256": "85134004e75de6349eaca74f47a49a17bde187692a06dec50260053577221841",
-    "run_id": "cff72a5f4925b5ce",
+    "path": "artifacts/forecasting/final_january_2025_r2/future_forecasts.parquet",
+    "sha256": "c27b32fb7d4a60637d99ada1bd5f155228f6bb699b450c0fe5024bf0ccf6e05d",
+    "contract_version": "taxi-forecast-artifacts-v1",
+    "run_id": "dc7f1d96710596fd",
+    "execution_id": "1f52816456f44c638ff188f87236e0d4",
     "model_version": "xgboost-hourly-v1",
-    "input_sha256": "ea329256c51325d33e304caa0fb4b89367c17c83861775e981c8281cbb754f66",
-    "forecast_hours": 24
+    "input_path": "data/processed/hourly_demand_2025-01.parquet",
+    "input_sha256": "61e196c260c4be6a05d544e826ecca0b503ca48aaaa36adc65cb407fc7950011",
+    "model_sha256": "9376620f0ea9f89e841b5125de8f2f6372037ccf927ae970a1c2868d503df81c",
+    "manifest_sha256": "1e106417c673640977a3627da4f0ec8b161a3a92ed460f533c4bbcc08bcb9ee7",
+    "forecast_hours": 24,
+    "environment": {
+      "python": "3.11.16",
+      "numpy": "2.4.6",
+      "pandas": "3.1.1",
+      "polars": "2.2.0",
+      "pyarrow": "26.0.1",
+      "scikit-learn": "1.9.1",
+      "xgboost": "3.2.0",
+      "plotly": "7.2.0"
+    }
   },
   "verification": [
     "Public Python and offline CLI query dictionaries agreed for all cases.",
     "The two historical results matched counts from the underlying TLC trip Parquet.",
     "The positive forecast matched the sibling export CSV.",
-    "The out-of-coverage query returned no prediction even with a historical row available."
+    "The replay matched the input SHA-256, model SHA-256, run ID, and zone 161 prediction in the team forecasting handoff.",
+    "The producer verifier recomputed all 6,240 future predictions; the Dashboard and Assistant reader checks passed.",
+    "The out-of-coverage query returned no prediction even with a historical row available. A December 2026 request also returned not_found."
   ],
   "examples": [
     {
@@ -114,19 +131,19 @@
       "response": {
         "status": "ok",
         "code": null,
-        "answer": "Model forecast for zone 161 at 2025-02-01T00:00:00-05:00\n104.2055435180664 predicted pickups (issued at 2025-02-01T00:00:00 NYC local time).\nHistorical-cutoff demonstration · xgboost xgboost-hourly-v1 · run cff72a5f4925b5ce.",
+        "answer": "Model forecast for zone 161 at 2025-02-01T00:00:00-05:00\n109.3299789428711 predicted pickups (issued at 2025-02-01T00:00:00 NYC local time).\nHistorical-cutoff demonstration · xgboost xgboost-hourly-v1 · run dc7f1d96710596fd.",
         "results": [
           {
             "location_id": 161,
             "forecast_hour": "2025-02-01T00:00:00-05:00",
             "model_name": "xgboost",
             "model_version": "xgboost-hourly-v1",
-            "run_id": "cff72a5f4925b5ce",
+            "run_id": "dc7f1d96710596fd",
             "prediction_kind": "future_from_data_cutoff",
             "forecast_issue_time": "2025-02-01T00:00:00",
             "available_through": "2025-01-31T23:00:00",
             "horizon_hours": 1,
-            "predicted_pickups": 104.2055435180664,
+            "predicted_pickups": 109.3299789428711,
             "source": "model_forecast",
             "timezone": "America/New_York",
             "status": "ok"
