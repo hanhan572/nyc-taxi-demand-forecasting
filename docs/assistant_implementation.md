@@ -2,6 +2,9 @@
 
 Royce Zhang · Duke IDS706 · November 23–29, 2026
 
+For the canonical final demonstration, use the [Week 3 forecast replay](assistant_week3.md#reproduce-the-real-data-demo).
+The results below document the earlier Week 2 run.
+
 ## Architecture
 
 ```mermaid
