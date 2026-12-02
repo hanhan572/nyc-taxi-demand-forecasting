@@ -305,3 +305,58 @@ def test_forecasts_null_keys_rejected(column):
     df.loc[0, column] = None
     with pytest.raises((ValueError, TypeError)):
         validate_forecasts(df)
+
+
+def test_regenerate_instructions_use_module_invocation():
+    """Multi-month scripts import `src.*`, so they must run with `python -m`."""
+    from src.dashboard.data_loader import REGENERATE_INSTRUCTIONS
+    assert "python -m src.ingestion.download_multiple_months" in REGENERATE_INSTRUCTIONS
+    assert "python -m src.transformation.process_multiple_months" in REGENERATE_INSTRUCTIONS
+    assert "python src/ingestion/download_multiple_months.py" not in REGENERATE_INSTRUCTIONS
+
+
+
+def test_forecast_run_provenance(tmp_path):
+    write_forecast_fixture(tmp_path / "run")
+    prov = load_forecast_run(tmp_path / "run")["provenance"]
+    assert prov["run_id"] == "run-fixture"
+    assert prov["model_version"] == "xgboost-hourly-v1"
+    assert prov["forecast_issue_time"] == pd.Timestamp("2025-01-09 00:00")
+    assert prov["available_through"] == pd.Timestamp("2025-01-08 23:00")
+    assert (prov["horizon_min"], prov["horizon_max"]) == (1, 6)
+    assert prov["forecast_scope"] == "historical_from_data_cutoff"
+    assert prov["input_file"] == "hourly_demand_fixture.parquet"
+    assert set(prov["periods"]) == {"train", "validation", "test"}
+
+
+def test_forecast_run_rejects_wrong_prediction_kind(tmp_path):
+    run = tmp_path / "run"
+    write_forecast_fixture(run)
+    (run / "backtest_predictions.parquet").replace(run / "future_forecasts.parquet")
+    with pytest.raises(ValueError, match="prediction_kind"):
+        load_forecast_run(run)
+
+
+def test_forecast_run_rejects_mismatched_metadata(tmp_path):
+    import json
+    run = tmp_path / "run"
+    write_forecast_fixture(run)
+    meta = json.loads((run / "metadata.json").read_text())
+    meta["run_id"] = "another-run"
+    (run / "metadata.json").write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="does not match"):
+        load_forecast_run(run)
+
+
+def test_forecast_run_rejects_invalid_metadata_json(tmp_path):
+    run = tmp_path / "run"
+    write_forecast_fixture(run)
+    (run / "metadata.json").write_text("{not json")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        load_forecast_run(run)
+
+
+def test_forecast_rejects_non_hour_issue_time():
+    df = make_forecasts().assign(forecast_issue_time=pd.to_datetime(["2025-02-01 00:30"] * 2))
+    with pytest.raises(ValueError, match="whole hours"):
+        validate_forecasts(df)

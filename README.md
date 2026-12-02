@@ -1,152 +1,198 @@
-
 # NYC Taxi Demand Forecasting & AI Driver Assistant
 
-## 1. Project Overview
+Duke University IDS706 final project. An end-to-end data engineering and
+machine learning platform that turns NYC TLC Yellow Taxi trip records
+(January–March 2025) into hourly pickup demand by taxi zone, forecasts demand
+with baseline and XGBoost models, and exposes the results through a Streamlit
+dashboard and an AI driver assistant.
 
-This project is developed as the final project for IDS706 at Duke University.
+> **Scope.** All data is historical (Q1 2025). Forecasts are *historical-cutoff
+> scenarios* used to evaluate the models, not live predictions. Pickup counts are
+> recorded TLC pickups, not a measure of unmet passenger demand.
 
-Our goal is to build an end-to-end data engineering and machine learning platform that analyzes historical NYC taxi trips, forecasts hourly taxi demand across different areas, and provides AI-powered insights for taxi drivers.
+## Architecture
 
-The platform integrates data ingestion, data storage, transformation, SQL querying, machine learning, workflow orchestration, and interactive visualization.
-
-## 2. Project Objectives
-
-- Ingest real-world NYC taxi trip data from multiple sources.
-- Clean and transform large datasets using Polars.
-- Store structured data and forecasting results in PostgreSQL.
-- Analyze taxi demand patterns using SQL.
-- Develop baseline and XGBoost models for hourly taxi demand forecasting.
-- Automate data workflows using Apache Airflow.
-- Build an interactive dashboard using Streamlit.
-- Develop an LLM-powered driver assistant using function calling.
-- Ensure reproducibility using Docker, GitHub Actions, and pytest.
-
-## 3. Data Sources
-
-### NYC TLC Trip Record Data
-
-https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page
-
-Historical Yellow Taxi trip records containing pickup/drop-off times, taxi zone IDs, trip distances, and fare information.
-
-We plan to use approximately three months of data from 2025.
-
-### NYC Taxi Zone Lookup
-
-https://data.cityofnewyork.us/Transportation/NYC-Taxi-Zones/8meu-9t5y/about_data
-
-Geographic reference data containing taxi zone IDs, boroughs, and zone names.
-
-## 4. Technology Stack
-
-| Component | Technology |
-|---|---|
-| Programming | Python |
-| Data Ingestion | Python, Parquet |
-| Data Transformation | Polars |
-| Data Storage | PostgreSQL |
-| Data Querying | SQL |
-| Machine Learning | scikit-learn, XGBoost |
-| Orchestration | Apache Airflow |
-| LLM Assistant | OpenAI API, Function Calling |
-| Dashboard | Streamlit |
-| Containerization | Docker |
-| CI/CD | GitHub Actions |
-| Testing | pytest |
-| Collaboration | Git, GitHub |
-
-## 5. Team Members and Responsibilities
-
-| Team Member | Primary Responsibility |
-|---|---|
-| Evelyn Wang | Data Ingestion, Transformation, Airflow |
-| Haoran Wang | PostgreSQL Database, Schema, ERD, SQL |
-| Steven Xu | Machine Learning, Baseline, XGBoost |
-| Royce Zhang | LLM Assistant, Function Calling |
-| Haoyan Zhong | Streamlit Dashboard, Docker, CI/CD |
-
-All members contribute to testing, documentation, and integration.
-
-## 6. Planned Architecture
-
-1. Data Sources: NYC Taxi Trips and Taxi Zone Lookup
-2. Data Ingestion: Python
-3. Data Transformation: Polars
-4. Data Storage: PostgreSQL
-5. Analysis and Querying: SQL
-6. Machine Learning: Baseline and XGBoost
-7. AI Assistant: LLM with Function Calling
-8. Visualization: Streamlit
-
-Apache Airflow will orchestrate pipeline tasks.
-
-Docker, GitHub Actions, and pytest will support reproducibility, continuous integration, and reliability.
-
-A detailed architecture diagram will be added in the docs directory.
-
-## 7. Repository Structure
-
-```text
-nyc-taxi-demand-forecasting/
-├── data/
-├── src/
-│   ├── ingestion/
-│   ├── transformation/
-│   ├── database/
-│   ├── forecasting/
-│   ├── assistant/
-│   └── dashboard/
-├── sql/
-├── dags/
-├── tests/
-├── docs/
-├── .github/workflows/
-├── requirements.txt
-├── .gitignore
-└── README.md
+```mermaid
+flowchart LR
+    TLC[NYC TLC trip Parquet] --> ING[Ingestion]
+    ZONE[Taxi zone lookup] --> ING
+    NOAA[NOAA daily weather] --> WX[Weather ingestion]
+    ING --> POL[Polars cleaning + hourly aggregation + quality checks]
+    POL --> HOURLY[(Hourly demand Parquet)]
+    WX --> JOIN[Weather–taxi analysis]
+    HOURLY --> JOIN
+    HOURLY --> DB[(PostgreSQL + SQL)]
+    HOURLY --> ML[Baselines + XGBoost]
+    ML --> ART[(Forecast artifacts)]
+    HOURLY --> AST[Assistant query API]
+    ART --> AST
+    HOURLY --> UI[Streamlit dashboard]
+    ART --> UI
+    AST --> UI
+    AF[Airflow] -. orchestrates ETL + analysis .-> JOIN
 ```
 
-## 8. Project Timeline
+Detailed architecture and data lineage: [`docs/final_architecture.md`](docs/final_architecture.md).
+Data engineering principles: [`docs/data_engineering_principles.md`](docs/data_engineering_principles.md).
 
-| Week | Dates | Goals |
-|---|---|---|
-| Week 1 | Nov 16–22 | Project setup, architecture, data preparation, initial implementation |
-| Week 2 | Nov 23–29 | Core pipeline implementation and integration |
-| Week 3 | Nov 30–Dec 4 | Testing, documentation, video, final submission |
+## Team and components
 
-## 9. Setup Instructions
+| Component | Owner | Code | Documentation |
+|---|---|---|---|
+| Ingestion, Polars transformation, data quality, weather, Airflow | Evelyn Wang | `src/ingestion/`, `src/transformation/`, `dags/` | [`pipeline_runbook.md`](docs/pipeline_runbook.md), [`airflow_pipeline.md`](docs/airflow_pipeline.md) |
+| PostgreSQL schema, ERD, loading, SQL queries | Haoran Wang | `src/database/`, `sql/` | [`database_implementation.md`](docs/database_implementation.md), [`erd.md`](docs/erd.md) |
+| Baselines, XGBoost, forecast artifacts, verification | Steven Xu | `src/forecasting/` | [`forecasting_implementation.md`](docs/forecasting_implementation.md) |
+| AI driver assistant, function calling, query API | Royce Zhang | `src/assistant/` | [`assistant_week3.md`](docs/assistant_week3.md) |
+| Streamlit dashboard, Docker, CI/CD, integration | Haoyan Zhong | `src/dashboard/`, `Dockerfile`, `.github/workflows/` | [`dashboard_deployment.md`](docs/dashboard_deployment.md) |
 
-The project is under active development.
+## Quick start (reviewers)
 
-Initial environment setup:
+Requires Python 3.11 and internet access for the first download of the TLC
+Parquet files. Run everything from the repository root.
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/hanhan572/nyc-taxi-demand-forecasting.git
 cd nyc-taxi-demand-forecasting
-
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
-
 pip install -r requirements.txt
 ```
 
-Detailed component-specific run instructions will be added as the implementation progresses.
+**1. Data** (January file for the model, January–March file for analysis):
 
-## 10. Data Engineering Principles
+```bash
+python src/ingestion/download_data.py --year 2025 --month 1
+python src/transformation/clean_taxi_data.py --year 2025 --month 1
+python -m src.ingestion.download_multiple_months --year 2025 --months 1 2 3
+python -m src.transformation.process_multiple_months --year 2025 --months 1 2 3
+```
 
-The project aims to demonstrate:
+**2. Forecast artifacts** (same parameters as the documented final run):
 
-- Scalability through efficient columnar processing and modular pipeline stages.
-- Modularity through separation of ingestion, transformation, storage, forecasting, and application layers.
-- Reusability through reusable Python modules and SQL scripts.
-- Reliability through automated testing and orchestration.
-- Observability through workflow logs and data validation.
-- Security through environment variables and excluded credentials.
-- Data governance through documented schemas and data sources.
-- Efficiency through aggregated analytical storage and optimized transformations.
+```bash
+python -m src.forecasting.train \
+  --input data/processed/hourly_demand_2025-01.parquet \
+  --missing-policy zero --validation-start 2025-01-22 --test-start 2025-01-26 \
+  --horizon-hours 24 --output-dir artifacts/forecasting/replay_january_2025
+python -m src.forecasting.verify \
+  --run-dir artifacts/forecasting/replay_january_2025 \
+  --input data/processed/hourly_demand_2025-01.parquet \
+  --report-dir artifacts/forecasting/replay_january_2025_verification \
+  --check-consumers
+```
 
-Implementation-specific evidence will be added as development progresses.
+On macOS ARM64, XGBoost may need `brew install libomp`.
 
-## 11. Project Status
+**3. Dashboard**
 
-Initial project setup and development in progress.
+```bash
+streamlit run src/dashboard/app.py
+```
+
+**Or with Docker** (data and artifacts are mounted, not copied into the image):
+
+```bash
+docker build -t nyc-taxi-dashboard .
+docker run --rm -p 8501:8501 \
+  -v "$PWD/data:/app/data:ro" \
+  -v "$PWD/artifacts/forecasting:/app/artifacts/forecasting:ro" \
+  nyc-taxi-dashboard
+```
+
+Open http://localhost:8501 (use `-p 8502:8501` if the port is busy).
+
+The PostgreSQL load (PostgreSQL container, credentials via environment
+variables), the NOAA weather analysis, and the Airflow DAG (Docker Compose) are
+run separately; follow the owners' documentation linked above.
+
+## Demo walkthrough
+
+1. **Overview**: in the sidebar, select `hourly_demand_2025-01_to_2025-03.parquet`.
+   KPIs show 11,197,642 pickups across 261 zones, with the top zones and the
+   borough split (in January 2025, Manhattan accounted for 88.9% of pickups).
+2. **Zone Comparison / Time Patterns**: compare Midtown Center (161), the Upper
+   East Side (236, 237) and JFK (132) by day, hour of day, and weekday.
+3. **Forecast → Run provenance**: run ID, model version, training input file,
+   and train/validation/test periods from the forecasting module's metadata.
+4. **Forecast → 1 · Backtest**: XGBoost vs the previous-week baseline against
+   actual pickups on the held-out test period. The metrics table shows XGBoost
+   test MAE 3.89 vs 4.74 for the best baseline.
+5. **Forecast → 2 · Historical-cutoff forecast**: forecast issued 2025-02-01 00:00
+   with data through 2025-01-31 23:00 (dashed), next to February 1 pickups
+   that the model never saw (dotted grey).
+6. **Assistant**: click the demo questions. Observed answers come from the TLC
+   data; forecast answers come from the selected run and carry its run ID.
+
+## Testing and CI
+
+```bash
+env -u OPENAI_API_KEY python -m pytest -q
+python -m compileall -q src tests dags
+env -u OPENAI_API_KEY python -m src.dashboard.smoke_check
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` /
+`feature/**` and on pull requests: dependency install, syntax and import
+checks, the full pytest suite, a dashboard smoke check, and a Docker job that
+builds the image, renders every tab plus one Assistant lookup inside it, and
+health-checks the running container. CI needs no API keys, database, or
+network data downloads. PostgreSQL integration tests are opt-in
+(`TAXI_TEST_DATABASE_URL`) and are skipped in CI.
+
+## Verified results
+
+Results reproduced on December 1, 2026 (macOS, Python 3.11.18) unless a
+document is cited:
+
+| Item | Result |
+|---|---|
+| Processed data, January–March 2025 | 321,886 zone-hour rows; 11,197,642 valid pickups; 261 zones (matches [`pipeline_runbook.md`](docs/pipeline_runbook.md) and [`database_implementation.md`](docs/database_implementation.md)) |
+| XGBoost vs baselines (test period) | XGBoost MAE 3.892 / RMSE 12.036; best baseline (previous week) MAE 4.737 / RMSE 15.546 |
+| Reproducibility | A fresh run reproduced the documented model file hash and all metrics to six decimals; forecast for zone 161 at 2025-02-01 00:00 = 109.33 pickups, equal to [`forecasting_implementation.md`](docs/forecasting_implementation.md) |
+| Assistant demo questions | Busiest zones Mar 14 18:00–19:00: 161, 237, 236 (569, 489, 448); identical to [`assistant_week3.md`](docs/assistant_week3.md) |
+| Test suite | 300 passed, 6 skipped (PostgreSQL opt-in) |
+| Docker | Image built; container healthy with mounted real data |
+| GitHub Actions | Run #49 (commit `c5c7d3c`) passed |
+
+Component-level evidence is in each owner's document. Dashboard details:
+[`docs/dashboard_deployment.md`](docs/dashboard_deployment.md).
+
+## Security
+
+- No credentials are committed. The OpenAI key (optional natural-language
+  assistant mode) and database URLs are read from environment variables only;
+  see [`src/database/.env.example`](src/database/.env.example) for the variable names.
+- The dashboard and assistant default to offline, read-only lookups. The
+  language model only selects a lookup; numbers always come from validated
+  data or model artifacts.
+- Data files, model artifacts, and `.env` files are excluded from Git and from
+  the Docker image.
+
+## Limitations
+
+- Historical data only (Q1 2025); forecasts are historical scenarios, not live.
+- Hourly demand includes only observed zone-hours; modelling and per-day
+  averages treat missing zone-hours as zero recorded pickups.
+- The weather analysis is descriptive (daily precipitation vs pickups), not causal.
+- `requirements.txt` is not fully version-pinned.
+
+## Repository structure
+
+```text
+nyc-taxi-demand-forecasting/
+├── src/
+│   ├── ingestion/        # TLC, zone lookup, NOAA downloads
+│   ├── transformation/   # Polars cleaning, hourly aggregation, quality, weather analysis
+│   ├── database/         # PostgreSQL loader
+│   ├── forecasting/      # baselines, XGBoost, artifacts, verification
+│   ├── assistant/        # function-calling assistant and query API
+│   └── dashboard/        # Streamlit app
+├── sql/                  # schema, queries, test data
+├── dags/                 # Airflow DAG
+├── tests/                # pytest suites
+├── docs/                 # component documentation and evidence
+├── Dockerfile            # dashboard image
+├── Dockerfile.airflow, docker-compose.airflow.yml
+├── requirements.txt, requirements-dashboard.txt
+└── .github/workflows/ci.yml
+```

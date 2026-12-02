@@ -15,6 +15,7 @@ Model output is read from $DASHBOARD_FORECAST_DIR (default: ./artifacts/forecast
 from __future__ import annotations
 
 import inspect
+import os
 import sys
 from pathlib import Path
 
@@ -29,6 +30,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.dashboard import analytics  # noqa: E402
+from src.dashboard import assistant_client as ac  # noqa: E402
 from src.dashboard.data_loader import (  # noqa: E402
     BACKTEST_FILE,
     COMPARISON_FILE,
@@ -128,6 +130,53 @@ def line_chart(data, x, y, x_title, y_title, color=None, color_title=None, dash=
                  if dash_map else alt.Undefined)
         enc["strokeDash"] = alt.StrokeDash(dash, title=color_title, scale=scale)
     st.altair_chart(alt.Chart(data).mark_line().encode(**enc), **CHART_WIDTH)
+
+
+# Fixed styles so every chart uses the same visual language:
+# observed data = grey, models = fixed colours, forecasts = dashed.
+OBSERVED_COLOR = "#9e9e9e"
+MODEL_COLORS = {
+    "xgboost": "#e45756", "previous_week": "#4c78a8",
+    "previous_day": "#f58518", "previous_hour": "#54a24b",
+}
+FALLBACK_COLORS = ["#b279a2", "#72b7b2", "#eeca3b", "#ff9da6"]
+
+
+def model_color(name: str, index: int = 0) -> str:
+    return MODEL_COLORS.get(name, FALLBACK_COLORS[index % len(FALLBACK_COLORS)])
+
+
+def series_chart(data, styles: dict, x_title: str, y_title: str, rule=None):
+    """Line chart with explicit colour/dash/width per series.
+
+    styles: {series_name: (color, dash_pattern, stroke_width)}
+    rule:   optional (timestamp, label) drawn as a vertical line, e.g. the data cutoff.
+    """
+    names = [n for n in styles if n in set(data["series"])]
+    if not names:
+        st.info("No data to chart for this selection.")
+        return
+    enc = dict(
+        x=alt.X("time:T", title=x_title),
+        y=alt.Y("pickups:Q", title=y_title),
+        color=alt.Color("series:N", title="Series",
+                        scale=alt.Scale(domain=names, range=[styles[n][0] for n in names])),
+        strokeDash=alt.StrokeDash("series:N", title="Series",
+                                  scale=alt.Scale(domain=names, range=[styles[n][1] for n in names])),
+        strokeWidth=alt.StrokeWidth("series:N", legend=None,
+                                    scale=alt.Scale(domain=names, range=[styles[n][2] for n in names])),
+        tooltip=[alt.Tooltip("series:N", title="Series"), alt.Tooltip("time:T", title=x_title),
+                 alt.Tooltip("pickups:Q", title=y_title, format=",.1f")],
+    )
+    chart = alt.Chart(data[data["series"].isin(names)]).mark_line().encode(**enc)
+    if rule is not None:
+        when, label = rule
+        marker = pd.DataFrame({"time": [when], "label": [label]})
+        line = alt.Chart(marker).mark_rule(color=OBSERVED_COLOR, strokeDash=[2, 2]).encode(x="time:T")
+        text = alt.Chart(marker).mark_text(align="left", dx=4, dy=-6, color=OBSERVED_COLOR).encode(
+            x="time:T", y=alt.value(0), text="label:N")
+        chart = chart + line + text
+    st.altair_chart(chart, **CHART_WIDTH)
 
 
 def bar_chart(data, x, y, x_title, y_title, sort=None, horizontal=False):
@@ -240,9 +289,40 @@ python -m src.forecasting.train \\
   --output-dir artifacts/forecasting/january_2025"""
 
 
-def render_forecast(demand: pd.DataFrame, zone_ids, labels, dataset_name: str):
-    runs = list_forecast_runs()
-    if not runs:
+def _fmt_time(value) -> str:
+    return "unknown" if value is None or pd.isna(value) else f"{pd.Timestamp(value):%Y-%m-%d %H:%M}"
+
+
+def render_provenance(prov: dict):
+    with st.expander("Run provenance (from the forecasting module's metadata)"):
+        periods = prov.get("periods") or {}
+        rows = [
+            ("Run ID", prov.get("run_id")),
+            ("Model version", prov.get("model_version")),
+            ("Artifact contract", prov.get("contract_version")),
+            ("Forecast scope", prov.get("forecast_scope")),
+            ("Training input file", prov.get("input_file")),
+            ("Input SHA-256", (prov.get("input_sha256") or "")[:16] or None),
+            ("Missing-hour policy", prov.get("missing_policy")),
+            ("Run created (UTC)", prov.get("created_at_utc")),
+        ] + [
+            (f"{name.title()} period",
+             f"{p.get('start', '?')} to {p.get('end_exclusive', '?')} (end exclusive)")
+            for name, p in periods.items() if isinstance(p, dict)
+        ]
+        st.table(pd.DataFrame(
+            [(k, str(v)) for k, v in rows if v not in (None, "")], columns=["Field", "Value"]
+        ).set_index("Field"))
+        for key, title in (("backtest_setting", "Backtest setting"),
+                           ("future_setting", "Forecast setting"),
+                           ("availability_assumption", "Availability assumption"),
+                           ("zero_fill_assumption", "Zero-fill assumption")):
+            if prov.get(key):
+                st.caption(f"**{title}:** {prov[key]}")
+
+
+def render_forecast(demand: pd.DataFrame, zone_ids, labels, dataset_name: str, run_dir):
+    if run_dir is None:
         st.info(
             "**Forecasts unavailable.** No model output found in "
             f"`{get_forecast_dir()}`, so no predictions are shown. "
@@ -251,20 +331,22 @@ def render_forecast(demand: pd.DataFrame, zone_ids, labels, dataset_name: str):
         st.code(FORECAST_COMMAND, language="bash")
         return
 
-    run_dir = st.selectbox("Forecast run", runs, format_func=lambda p: p.name or str(p),
-                           index=len(runs) - 1)
     run, error = get_forecast_run(run_dir)
     if error:
         st.error(error)
         return
+    prov = run["provenance"]
+    issue, through = prov["forecast_issue_time"], prov["available_through"]
     st.caption(
-        f"Model output from `{run_dir}`"
-        + (f" · run ID `{run['run_id']}`" if run["run_id"] else "")
+        f"Model output from run `{prov['run_id'] or run_dir.name}`"
+        + (f" · {prov['model_version']}" if prov.get("model_version") else "")
+        + (f" · trained on `{prov['input_file']}`" if prov.get("input_file") else "")
         + ". Predictions are model estimates, not observed demand."
     )
+    render_provenance(prov)
 
     # --- Model performance ---
-    st.subheader("Model performance")
+    st.subheader("Model performance (held-out periods)")
     if run["comparison"] is None:
         st.info(f"No `{COMPARISON_FILE}` in this run.")
     else:
@@ -280,66 +362,155 @@ def render_forecast(demand: pd.DataFrame, zone_ids, labels, dataset_name: str):
     zone = st.selectbox("Zone", available, format_func=lambda z: labels.get(z, str(z)),
                         key="forecast_zone")
 
-    # --- Backtest: actual vs predicted on the holdout period ---
+    # --- 1) Backtest ---
     if run["backtest"] is not None:
-        st.subheader("Holdout backtest: actual vs predicted")
+        st.subheader("1 · Backtest: actual vs predicted (held-out test period)")
+        st.info(
+            "**Model backtest.** One-step-ahead predictions on the held-out test period: "
+            "for each hour the model had the actual previous hour available. "
+            "This is how the metrics above were computed."
+        )
         models = sorted(run["backtest"]["model_name"].unique())
         default = [m for m in ("xgboost", "previous_week") if m in models] or models[:1]
         chosen = st.multiselect("Models", models, default=default, key="backtest_models")
         data = analytics.backtest_actual_vs_predicted(run["backtest"], zone, chosen)
-        if data.empty:
-            st.info("No backtest rows for this zone.")
-        else:
-            line_chart(data, "time:T", "pickups:Q", "Hour", "Pickups per hour",
-                       color="series:N", color_title="Series")
-            st.caption("'Actual' is the observed count stored with each backtest row "
-                       "(missing hours were zero-filled by the forecasting module).")
+        styles = {"Actual": (OBSERVED_COLOR, [1, 0], 3)}
+        styles.update({m: (model_color(m, i), [1, 0], 1.5) for i, m in enumerate(models)})
+        series_chart(data, styles, "Hour", "Pickups per hour")
+        zero_filled = 0
+        if "actual_was_missing" in run["backtest"].columns:
+            sub = run["backtest"][run["backtest"]["location_id"] == zone]
+            zero_filled = int(sub.drop_duplicates("forecast_hour")["actual_was_missing"].fillna(False).sum())
+        st.caption(
+            "Grey 'Actual' is the observed count stored with each backtest row."
+            + (f" {zero_filled} hour(s) in this zone had no recorded pickups and were "
+               "zero-filled by the forecasting module." if zero_filled else "")
+        )
 
-    # --- Future forecast after the data cutoff ---
-    st.subheader("Forecast after the data cutoff")
+    # --- 2) Historical-cutoff forecast ---
+    st.subheader("2 · Historical-cutoff forecast")
+    st.info(
+        f"**Forecast issued {_fmt_time(issue)}** using data through the hour starting "
+        f"{_fmt_time(through)}. Horizon {prov.get('horizon_min')}–{prov.get('horizon_max')} h "
+        f"({_fmt_time(prov['forecast_start'])} to {_fmt_time(prov['forecast_end'])}). "
+        "This is a historical scenario, **not a live forecast**."
+    )
     future_models = sorted(run["future"]["model_name"].unique())
     model = st.selectbox("Forecast model", future_models, key="future_model")
     data = analytics.observed_vs_forecast(demand, run["future"], zone, model)
-    line_chart(data, "time:T", "pickups:Q", "Hour", "Pickups per hour",
-               color="series:N", color_title="Series", dash="series:N",
-               dash_map={"Observed": [1, 0], f"Forecast ({model})": [6, 4]})
-    if not (data["series"] == "Observed").any():
-        st.caption(f"No observed history from `{dataset_name}` in the 7 days before this "
-                   "forecast; pick the dataset the model was trained on.")
-    st.caption("Solid = observed pickups. Dashed = model forecast. "
-               "No actual values exist yet for future hours.")
-
-
-def render_assistant():
-    st.markdown("### 🤖 LLM Driver Assistant")
-    st.info(
-        "**Live LLM chat is not connected to the dashboard yet.** "
-        "The dashboard does not call any external API and needs no API key."
-    )
-    try:
-        from src.assistant.tools import get_high_demand_zones
-    except Exception as exc:  # module missing in image, or import error
-        st.warning(f"Assistant module not available in this environment ({type(exc).__name__}).")
-        return
-
-    st.markdown("**Offline tool preview** (from `src/assistant/tools.py`)")
-    st.warning(
-        "These numbers are **MOCK values** hard-coded in the assistant module for testing. "
-        "They are NOT model predictions and NOT real demand."
-    )
-    hour = st.selectbox(
-        "Mock forecast hour",
-        ["2026-11-23T18:00:00-05:00", "2026-11-23T19:00:00-05:00"],
-    )
-    try:
-        result = get_high_demand_zones(hour, 3)
-    except Exception as exc:
-        st.error(f"Assistant tool error: {exc}")
-        return
-    if result.get("status") == "ok":
-        st.dataframe(pd.DataFrame(result["zones"]), hide_index=True, **TABLE_WIDTH)
+    styles = {
+        analytics.OBSERVED_SERIES: (OBSERVED_COLOR, [1, 0], 2),
+        f"Forecast ({model})": (model_color(model), [6, 4], 2.5),
+        analytics.LATER_OBSERVED_SERIES: (OBSERVED_COLOR, [2, 3], 2),
+    }
+    cutoff_rule = (prov["forecast_start"], "forecast issued") if prov.get("forecast_start") is not None else None
+    series_chart(data, styles, "Hour", "Pickups per hour", rule=cutoff_rule)
+    has_before = (data["series"] == analytics.OBSERVED_SERIES).any()
+    has_after = (data["series"] == analytics.LATER_OBSERVED_SERIES).any()
+    notes = ["Solid grey = observed pickups before the cutoff (model input period).",
+             "Dashed colour = model forecast."]
+    if has_after:
+        notes.append(f"Dotted grey = pickups later observed in `{dataset_name}`; "
+                     "the model never saw them. Shown for comparison only.")
     else:
-        st.write(result)
+        notes.append("Select a dataset covering the forecast window to compare with later observations.")
+    if not has_before:
+        notes.append(f"No observed history from `{dataset_name}` in the 7 days before the cutoff.")
+    st.caption(" ".join(notes))
+
+
+STATUS_BOX = {
+    "ok": st.success, "not_found": st.info, "clarification": st.info,
+    "unavailable": st.warning, "error": st.error,
+}
+
+
+def show_assistant_response(response: dict):
+    box = STATUS_BOX.get(response.get("status"), st.info)
+    code = f" · `{response['code']}`" if response.get("code") else ""
+    box(f"Status: **{response.get('status')}**{code}")
+    st.text(response.get("answer", ""))
+    labels = ac.source_labels(response)
+    if labels:
+        st.caption("Source: " + " · ".join(labels))
+    if response.get("results"):
+        with st.expander("Structured result (JSON)"):
+            st.json(response["results"])
+
+
+def _hour_picker(key: str, label: str, default_day, default_hour: int):
+    c1, c2 = st.columns([2, 1])
+    day = c1.date_input(f"{label} date", value=default_day, key=f"{key}_day")
+    hour = c2.selectbox(f"{label} hour (NYC)", list(range(24)), index=default_hour,
+                        key=f"{key}_hour", format_func=lambda h: f"{h:02d}:00")
+    return day, hour
+
+
+def render_assistant(dataset_path: Path, run_dir, zone_ids, labels, default_day):
+    st.markdown("### 🤖 LLM Driver Assistant")
+    st.caption(
+        "Answers come from the Assistant module (`src/assistant`). Numbers are read from the "
+        f"selected dataset `{dataset_path.name}` and, for forecasts, from the selected run"
+        + (f" `{run_dir.name}`" if run_dir is not None else " (none selected)")
+        + ". The language model only chooses which lookup to run; it never produces the numbers."
+    )
+    historical_path = dataset_path
+    forecast_path = (run_dir / FUTURE_FORECAST_FILE) if run_dir is not None \
+        else get_forecast_dir() / FUTURE_FORECAST_FILE
+
+    # --- Demo questions (verified in docs/assistant_week3.md) ---
+    st.markdown("**Demo questions** (one click, offline)")
+    cols = st.columns(2)
+    for i, demo in enumerate(ac.DEMO_QUESTIONS):
+        if cols[i % 2].button(demo["label"], key=f"demo_{i}"):
+            st.session_state["assistant_response"] = ac.run_query(
+                demo["tool"], demo["arguments"], historical_path, forecast_path)
+
+    # --- Structured lookup ---
+    with st.expander("Structured lookup (offline, no API key)", expanded=False):
+        tool = st.selectbox("Lookup", list(ac.TOOL_LABELS), format_func=ac.TOOL_LABELS.get,
+                            key="assistant_tool")
+        zone_options = sorted(labels)
+        default_zone = zone_ids[0] if zone_ids else zone_options[0]
+        try:
+            if tool in ("get_hourly_demand", "get_forecast"):
+                zone = st.selectbox("Zone", zone_options, index=zone_options.index(default_zone),
+                                    format_func=lambda z: labels[z], key="assistant_zone")
+                hour = _hour_picker("assistant_hour", "Hour", default_day, 18)
+                request = ac.build_request(tool, zone=zone, hour=hour)
+            else:
+                window_start = _hour_picker("assistant_start", "Start", default_day, 18)
+                window_end = _hour_picker("assistant_end", "End (exclusive)", default_day, 19)
+                if tool == "compare_zones":
+                    zones = st.multiselect("Zones", zone_options, default=zone_ids[:3],
+                                           format_func=lambda z: labels[z], key="assistant_zones")
+                    request = ac.build_request(tool, zones=zones, start=window_start, end=window_end)
+                else:
+                    limit = st.number_input("Number of zones", 1, 10, 3, key="assistant_limit")
+                    request = ac.build_request(tool, start=window_start, end=window_end, limit=limit)
+        except ValueError as exc:
+            request = None
+            st.warning(str(exc))
+        if st.button("Run lookup", key="assistant_run", disabled=request is None):
+            st.session_state["assistant_response"] = ac.run_query(
+                *request, historical_path, forecast_path)
+
+    # --- Optional natural-language mode ---
+    with st.expander("Ask in natural language (optional, uses the OpenAI API)", expanded=False):
+        if not os.getenv("OPENAI_API_KEY"):
+            st.caption("`OPENAI_API_KEY` is not set in this environment, so this mode will report "
+                       "itself unavailable. Set it in your shell before starting Streamlit; never "
+                       "put keys in files or the repository.")
+        question = st.text_input("Question", key="assistant_question",
+                                 placeholder="Which zones were busiest on March 14 from 6 to 7 p.m.?")
+        if st.button("Ask", key="assistant_ask"):
+            st.session_state["assistant_response"] = ac.run_question(
+                question, historical_path, forecast_path)
+
+    response = st.session_state.get("assistant_response")
+    if response:
+        st.markdown("**Answer**")
+        show_assistant_response(response)
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +569,15 @@ def main():
     freq_label = st.sidebar.radio("Time granularity", ["day", "hour"], horizontal=True)
     freq = "D" if freq_label == "day" else "h"
 
+    st.sidebar.header("Model output")
+    runs = list_forecast_runs()
+    run_dir = None
+    if runs:
+        run_dir = st.sidebar.selectbox("Forecast run", runs, index=len(runs) - 1,
+                                       format_func=lambda p: p.name or str(p))
+    else:
+        st.sidebar.caption("No forecast runs found.")
+
     st.caption(
         f"Observed NYC TLC yellow taxi pickups · dataset `{path.name}` · "
         f"{start} to {end}"
@@ -425,10 +605,10 @@ def main():
             elif renderer == "patterns":
                 render_patterns(df_selected)
             else:
-                render_forecast(demand, zone_ids, labels, path.name)
+                render_forecast(demand, zone_ids, labels, path.name, run_dir)
 
     with tabs[5]:
-        render_assistant()
+        render_assistant(path, run_dir, zone_ids, labels, end)
 
 
 main()

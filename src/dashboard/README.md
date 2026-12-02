@@ -37,7 +37,8 @@ python -m src.dashboard.smoke_check
 | File | Purpose |
 |---|---|
 | `app.py` | Streamlit UI (6 tabs) |
-| `data_loader.py` | Load and validate demand, zone lookup, and forecast files |
+| `data_loader.py` | Load and validate demand, zone lookup, and forecast runs (with provenance) |
 | `analytics.py` | Aggregations used by charts |
+| `assistant_client.py` | Adapter to the Assistant API (`src/assistant`) used by the Assistant tab |
 | `fixtures.py` | Synthetic test fixtures (never shown as real data) |
 | `smoke_check.py` | Headless render check of every tab |

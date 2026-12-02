@@ -49,11 +49,22 @@ def main() -> int:
         if not any("Forecast run" == sb.label for sb in at.selectbox):
             problems.append("forecast section did not load the fixture run")
 
+        # Run one offline Assistant lookup so a missing dependency (e.g. polars
+        # in the Docker image) fails the check instead of passing silently.
+        if not at.exception:
+            at.button(key="assistant_run").click().run()
+            response = at.session_state["assistant_response"] if "assistant_response" in at.session_state else {}
+            if response.get("status") != "ok":
+                problems.append(f"assistant lookup did not succeed: {response.get('code')} "
+                                f"{str(response.get('answer'))[:120]}")
+            if at.exception:
+                problems.append(f"exceptions after assistant lookup: {[e.message for e in at.exception]}")
+
         if problems:
             print("SMOKE CHECK FAILED:", *problems, sep="\n  ")
             return 1
         print(f"SMOKE CHECK PASSED: {len(at.tabs)} tabs rendered, "
-              f"{len(at.metric)} metrics, no exceptions (synthetic fixture).")
+              f"{len(at.metric)} metrics, assistant lookup ok, no exceptions (synthetic fixture).")
         return 0
 
 
