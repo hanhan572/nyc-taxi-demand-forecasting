@@ -18,11 +18,14 @@ python src/transformation/clean_taxi_data.py --year 2025 --month 1
 streamlit run src/dashboard/app.py
 ```
 
-Docker:
+Docker (mount local data and, when present, forecast artifacts read-only):
 
 ```bash
 docker build -t nyc-taxi-dashboard .
-docker run --rm -p 8501:8501 -v "$PWD/data:/app/data:ro" nyc-taxi-dashboard
+docker run --rm -p 8501:8501 \
+  -v "$PWD/data:/app/data:ro" \
+  -v "$PWD/artifacts/forecasting:/app/artifacts/forecasting:ro" \
+  nyc-taxi-dashboard
 ```
 
 Tests:

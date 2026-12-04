@@ -220,7 +220,8 @@ Streamlit `AppTest` runs of every tab.
 | Assistant demo 3 (forecast, zone 161, 2025-02-01 00:00) | 109.3299789428711, run `0fdfdaa7c6133e4b`. Equals the expected value for the final run in `docs/forecasting_implementation.md` |
 | Assistant demo 4 (forecast, zone 161, Mar 14 18:00) | `not_found` |
 | Docker image with mounted real data and artifacts | Container `(healthy)` on http://localhost:8502; demo 3 showed 109.3299789428711 |
-| GitHub Actions | Run #49, commit `c5c7d3c`: test and Docker jobs passed (2m 12s) |
+| GitHub Actions on this branch | Run #49, commit `c5c7d3c`: test and Docker jobs passed (2m 12s) |
+| Final `main` CI | [Run 46902202239](https://github.com/hanhan572/nyc-taxi-demand-forecasting/actions/runs/46902202239), commit `ed531bd`, December 2, 2026: both jobs succeeded. Pytest log: 300 passed, 6 skipped. In-image smoke check passed. Container health returned `ok`. Synthetic fixtures only. |
 
 Not verified:
 - The natural-language (OpenAI) path: no API key was used; the tab's

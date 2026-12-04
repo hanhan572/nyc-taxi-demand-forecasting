@@ -1,95 +1,151 @@
+# Data directory
 
-# Data Directory
+This directory documents the datasets used by the final project. Raw and
+processed files are created locally and are excluded from Git by
+[`.gitignore`](../.gitignore). A clone of the repository does not contain them.
 
-This directory contains instructions for obtaining and managing the datasets used in the project.
+## Final scope: January–March 2025
 
-## Data Sources
-
-### 1. NYC TLC Yellow Taxi Trip Records
-
-Source:
-https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page
-
-Format: Parquet
-
-Planned scope: Approximately three months of 2025 data.
-
-Important fields:
-- tpep_pickup_datetime
-- tpep_dropoff_datetime
-- PULocationID
-- DOLocationID
-- trip_distance
-- fare_amount
-
-### 2. NYC Taxi Zone Lookup
-
-Source:
-https://data.cityofnewyork.us/Transportation/NYC-Taxi-Zones/8meu-9t5y/about_data
-
-Used to map taxi zone IDs to borough and zone names.
-
-## Local Data Organization
-
-- data/raw/: downloaded source datasets
-- data/interim/: intermediate transformation outputs
-- data/processed/: cleaned and aggregated datasets
-
-Large datasets are excluded from Git using .gitignore.
-
-## Shared Output Contract
-
-Hourly taxi demand data should include:
-
-| Column | Meaning |
+| Item | Value |
 |---|---|
-| location_id | NYC taxi pickup zone ID |
-| hour | Hourly pickup timestamp |
-| pickup_count | Number of pickups during the hour |
+| Trip source | [NYC TLC Yellow Taxi trip records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), monthly Parquet |
+| Period | January 1–March 31, 2025 |
+| Zone lookup | TLC taxi zone lookup, 265 records. Maps `LocationID` to borough and zone name |
+| Weather source | [NOAA/NCEI daily summaries](https://www.ncei.noaa.gov/access/services/data/v1), Central Park station `USW00094728` |
+| Raw trip records | 11,198,026 |
+| Valid recorded pickups | 11,197,642 |
+| Excluded source records | 384 |
+| Observed zone-hour rows | 321,886 |
+| Zones with recorded pickups | 261 |
 
-## Reproducibility
+Month-level counts from the PostgreSQL load verification
+([`docs/database_implementation.md`](../docs/database_implementation.md)):
 
-Data download and transformation scripts will be maintained in src/ingestion/ and src/transformation/.
+| Month | Raw trip rows | Retained pickups | Zone-hour rows |
+|---|---:|---:|---:|
+| January 2025 | 3,475,226 | 3,475,080 | 96,989 |
+| February 2025 | 3,577,543 | 3,577,419 | 102,346 |
+| March 2025 | 4,145,257 | 4,145,143 | 122,551 |
+| Total | 11,198,026 | 11,197,642 | 321,886 |
 
-Detailed execution commands will be added during implementation.
+These figures are previously verified pipeline results. Re-run the commands
+below and read the new quality report before claiming that a fresh download
+matches them.
 
-## Implemented Data Pipeline — Week 1
+Important trip fields used by cleaning:
 
-### Dataset
+- `tpep_pickup_datetime`
+- `tpep_dropoff_datetime`
+- `PULocationID`
 
-- Source: NYC TLC Yellow Taxi Trip Records
-- Period: January 2025
-- Raw trip records: 3,475,226
-- Taxi zone lookup records: 265
+## Local layout
 
-### Data Ingestion
+| Path | Contents |
+|---|---|
+| `data/raw/` | Monthly TLC Parquet, `taxi_zone_lookup.csv`, NOAA CSV |
+| `data/interim/` | Intermediate files, if a step writes them |
+| `data/processed/` | Hourly demand Parquet, the quality JSON report, and the daily weather-taxi outputs |
 
-Download the source datasets:
+## Shared output contract
+
+Hourly taxi demand files use three columns:
+
+| Column | Polars type | Meaning |
+|---|---|---|
+| `location_id` | Int64 | NYC taxi pickup zone ID |
+| `hour` | Datetime(us), timezone-naive | Pickup hour as NYC local wall time |
+| `pickup_count` | UInt32 | Valid recorded pickups in that zone-hour |
+
+Main files:
+
+- `data/processed/hourly_demand_2025-01.parquet` (forecasting input)
+- `data/processed/hourly_demand_2025-01_to_2025-03.parquet` (dashboard and SQL load)
+
+The hourly file stores observed zone-hours only. A missing combination is an
+absent row. It is not stored as zero. The forecasting module can pass
+`--missing-policy zero` for its own evaluation. That choice stays inside the
+model run. Loading into PostgreSQL keeps the observed rows and does not
+invent the missing hours.
+
+Source timestamps are treated as local civil times. The pipeline does not
+convert them to UTC and does not attach a timezone offset.
+
+Database and modeling consumers should keep the timestamp type and treat
+`(location_id, hour)` as a unique key. Forecasting splits are chronological.
+
+## Reproduce the taxi ETL
+
+From the repository root, with dependencies installed
+([`README.md`](../README.md)):
 
 ```bash
 python src/ingestion/download_data.py --year 2025 --month 1
+python -m src.ingestion.download_multiple_months --year 2025 --months 1 2 3
+python -m src.transformation.process_multiple_months --year 2025 --months 1 2 3
+python -m src.transformation.data_quality --year 2025 --months 1 2 3
 ```
 
-Files are stored in `data/raw/` and excluded from Git.
+`download_data.py` fetches the January trip file and the zone lookup.
+`download_multiple_months` fetches January, February, and March and checks
+required columns. `process_multiple_months` reuses the Week 1 cleaning
+function and writes each monthly aggregate plus the combined file.
 
-### Data Transformation
+Cleaning rules, implemented in
+[`src/transformation/clean_taxi_data.py`](../src/transformation/clean_taxi_data.py):
 
-Run the Polars transformation:
+1. Keep pickup time, dropoff time, and pickup zone ID.
+2. Drop missing and invalid records.
+3. Keep pickups inside the requested month.
+4. Keep pickup zone IDs that appear in the taxi zone lookup.
+5. Count pickups by location and hour.
+6. Write Parquet.
+
+The quality command checks schema, nulls, duplicate keys, date range, and
+reconciliation of raw versus valid counts. It writes
+`data/processed/data_quality_report_2025.json`. The previously verified
+status is `PASS`. The report is generated locally and is not committed.
+
+Focused tests:
 
 ```bash
-python src/transformation/clean_taxi_data.py --year 2025 --month 1
+python -m pytest tests/test_transformation.py tests/test_multimonth_pipeline.py -v
 ```
 
-The pipeline:
+The Week 2 note for this pair was 11 passed. The full repository suite is
+larger; see the root README.
 
-1. Selects pickup time, dropoff time, and pickup zone ID.
-2. Removes missing and invalid records.
-3. Restricts pickups to January 2025.
-4. Validates pickup zone IDs against Taxi Zone Lookup.
-5. Aggregates pickup counts by location and hour.
-6. Saves the processed results as Parquet.
+## NOAA daily weather
 
-### Verified Results
+```bash
+python -m src.ingestion.download_weather
+python -m src.transformation.weather_taxi_analysis
+```
+
+`download_weather` accepts an optional `--output` path. The default is
+`data/raw/noaa_central_park_2025_q1.csv`. The analysis aggregates hourly
+pickups to calendar dates, joins them to the 90 NOAA days, and writes:
+
+- `data/processed/weather_taxi_daily_2025_q1.csv`
+- `data/processed/weather_taxi_summary_2025_q1.json`
+
+Previously verified summary: 90 joined days; 25 days with `PRCP > 0` and 65
+with `PRCP = 0`; mean recorded pickups about 128,211.28 and 122,959.38.
+That comparison is descriptive. A zero precipitation value can still indicate
+a trace, and Central Park is one station. Weather columns are not added to
+the hourly demand contract.
+
+Airflow runs these steps with the taxi ETL. Commands and the successful
+November 30, 2026 run are in
+[`docs/pipeline_runbook.md`](../docs/pipeline_runbook.md) and
+[`docs/airflow_pipeline.md`](../docs/airflow_pipeline.md).
+
+## Week 1 historical evidence (January 2025 only)
+
+This section records the first milestone. The final project uses the
+three-month figures above. Week 1 did not yet include February, March, NOAA,
+or Airflow.
+
+Verified January-only results at that stage:
 
 | Metric | Result |
 |---|---:|
@@ -101,55 +157,16 @@ The pipeline:
 | Null values in output | 0 |
 | Duplicate zone-hour keys | 0 |
 
-The 146 excluded records are the combined result of the filtering and zone-validation rules. The individual reasons have not yet been separately counted.
+The 146 excluded January records are the combined result of the filtering and
+zone-validation rules. The individual reasons were not counted separately in
+that Week 1 report.
 
-### Output Schema
-
-File:
-
-`data/processed/hourly_demand_2025-01.parquet`
-
-| Column | Polars Type | Description |
-|---|---|---|
-| location_id | Int64 | Taxi pickup zone ID |
-| hour | Datetime(us) | Pickup hour |
-| pickup_count | UInt32 | Number of valid pickups |
-
-The dataset contains only observed zone-hour combinations. Missing combinations are not automatically filled with zero.
-
-The source timestamps are treated as local timestamps without timezone conversion.
-
-### Testing
-
-Run:
+Commands used then:
 
 ```bash
-python -m pytest tests/test_transformation.py -v
+python src/ingestion/download_data.py --year 2025 --month 1
+python src/transformation/clean_taxi_data.py --year 2025 --month 1
 ```
 
-Verified result: 4 tests passed.
-
-Tests cover:
-
-- Hourly aggregation correctness
-- Invalid pickup location filtering
-- Invalid trip timing filtering
-- Output schema validation
-
-### Downstream Integration
-
-Database and ML modules should use the shared data contract:
-
-`location_id, hour, pickup_count`
-
-Database integration should preserve the timestamp type and enforce a unique key on `(location_id, hour)`.
-
-Forecasting models should account for missing zero-demand hours and use chronological train/test splits.
-
-### Future Work
-
-- Extend processing to additional months of 2025.
-- Add detailed data-quality rejection statistics.
-- Integrate PostgreSQL storage.
-- Add Airflow orchestration.
-- Add end-to-end pipeline tests.
+Week 1 tests: `python -m pytest tests/test_transformation.py -v` (4 passed
+at that time). The same test module is still part of the larger suite.

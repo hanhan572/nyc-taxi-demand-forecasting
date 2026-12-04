@@ -11,32 +11,39 @@ Sources:
 ## System component map
 
 ```mermaid
-flowchart TD
-    TLC[NYC TLC Yellow Taxi Parquet] --> ING[Taxi ingestion]
-    ZONE[TLC taxi zone lookup] --> ING
-    ING --> POL[Polars cleaning and hourly aggregation]
-    POL --> DQ[Data quality and reconciliation]
-    DQ --> HOURLY[Hourly Parquet]
-    NOAA[NOAA Central Park daily weather] --> WX[Weather download and validation]
-    HOURLY --> DAILY[Aggregate pickups to day]
-    DAILY --> JOIN[Daily weather–taxi join]
-    WX --> JOIN
-    JOIN --> ANALYSIS[Descriptive precipitation comparison]
-    HOURLY --> DB[(PostgreSQL)]
-    DB --> SQL[SQL insights]
-    HOURLY --> MODEL[Historical baseline / XGBoost evaluation]
-    MODEL --> ARTIFACTS[Forecast and metric artifacts]
-    HOURLY --> UI[Streamlit dashboard]
+flowchart TB
+    TLC["NYC TLC Yellow Taxi Parquet"] --> DL
+    ZONE["Taxi zone lookup"] --> DL
+    NOAA["NOAA Central Park daily weather"] --> DW
+
+    subgraph AF["Airflow DAG nyc_taxi_multimonth_etl"]
+        DL[download_data] --> TR[transform_data]
+        TR --> VAL[validate_data]
+        DW[download_weather] --> AN[analyze_weather_taxi]
+        VAL --> AN
+    end
+
+    TR --> HOURLY["Hourly demand Parquet"]
+    HOURLY --> VAL
+    AN --> WXOUT["Daily weather-taxi summary"]
+
+    HOURLY --> DB["PostgreSQL analytical store"]
+    DB --> SQL["Six SQL analyses"]
+    HOURLY --> MODEL["January baselines and XGBoost"]
+    MODEL --> ARTIFACTS["Forecast artifacts"]
+    HOURLY --> UI["Streamlit dashboard"]
     ARTIFACTS --> UI
-    HOURLY --> ASSIST[Assistant query backend]
+    HOURLY --> ASSIST["Assistant query API"]
     ARTIFACTS --> ASSIST
-    ASSIST -. final UI integration to verify .-> UI
-    AF[Airflow local standalone] -. schedules five ETL and analysis tasks .-> JOIN
-    CI[GitHub Actions and pytest] -. validates code .-> UI
-    DOCKER[Docker / Compose] -. hosts development services .-> AF
+    ASSIST --> UI
 ```
 
-Arrows show implementation-level data dependencies, **not proof that every component-to-component connection has passed an end-to-end integration test**. Database model-result loading and the final Assistant UI integration require separate acceptance evidence from their module owners.
+Solid arrows are data dependencies. The subgraph is what Airflow runs.
+PostgreSQL, model training, the dashboard, and the assistant are separate
+commands. The dashboard and assistant read Parquet and forecast artifacts.
+They do not query PostgreSQL. Forecast CSV files were mapped to the model
+tables and were not loaded into a live database. The optional OpenAI call
+inside the assistant was not executed against the live API.
 
 ## Verified Airflow orchestration boundary
 
@@ -78,11 +85,11 @@ The verified 90-day result contains 25 days with measurable precipitation (`PRCP
 
 | Component | Producer or owner | Contract / implementation reference | Validation status |
 |---|---|---|---|
-| PostgreSQL schema, zone and hourly demand loading | Haoran | [`database_implementation.md`](database_implementation.md), [`erd.md`](erd.md), `sql/schema.sql` | Week 2 component documented; final multi-month/model-result integration awaits owner confirmation |
-| SQL analyses | Haoran | `sql/queries.sql` | Documented SQL queries; record final executed query evidence separately |
-| Baselines and XGBoost | Steven | [`forecasting_implementation.md`](forecasting_implementation.md) | Historical January modeling described; downstream artifact contract needs final acceptance |
-| Assistant backend | Royce | [`assistant_implementation.md`](assistant_implementation.md) | Backend implemented; final dashboard integration and optional live API are separate checks |
-| Streamlit, Docker, CI | Haoyan | [`dashboard_deployment.md`](dashboard_deployment.md), `.github/workflows/ci.yml` | Week 2 implementation documented; final combined-system runtime must be verified |
+| PostgreSQL schema, zone and hourly demand loading | Haoran | [`database_implementation.md`](database_implementation.md), [`erd.md`](erd.md), `sql/schema.sql` | Verified November 29, 2026: 265 lookup zones, 321,886 observed demand rows, pickup sum 11,197,642, idempotent replay. Forecast CSV rows were not loaded into `model_metrics` or `model_forecasts`. |
+| SQL analyses | Haoran | `sql/queries.sql`, `src/database/evidence/verification.json` | Six queries executed on the loaded January–March aggregates. |
+| Baselines and XGBoost | Steven | [`forecasting_implementation.md`](forecasting_implementation.md) | January 2025 historical experiment verified December 1, 2026. Artifact contract `taxi-forecast-artifacts-v1`. Dashboard and assistant readers were checked against the files. |
+| Assistant query API | Royce | [`assistant_week3.md`](assistant_week3.md), [`assistant_implementation.md`](assistant_implementation.md) | Structured offline queries verified, including from the Streamlit Assistant tab. A live OpenAI request was not made. |
+| Streamlit, Docker, CI | Haoyan | [`dashboard_deployment.md`](dashboard_deployment.md), `.github/workflows/ci.yml` | Six tabs read Parquet and forecast artifacts. [Actions run 46902202239](https://github.com/hanhan572/nyc-taxi-demand-forecasting/actions/runs/46902202239) on `ed531bd` succeeded December 2, 2026 (pytest 300 passed, 6 skipped; Docker health check ok). CI uses synthetic fixtures. |
 
 ## Design constraints and limits
 

@@ -168,9 +168,12 @@ open artifacts/forecasting/final_january_2025_r2_verification/model_comparison.h
 
 Choose different new replay paths if those already exist. Verification requires
 the exact producer source hashes; check out its source revision for an older run.
-Expected: unchanged numerical scores, `status=passed`, **79 forecasting tests
-passed**, and **260 total tests passed, 6 skipped**. Run/model identities reproduce
-on the recorded environment; execution IDs/timestamps and manifest hashes vary.
+Expected at this module's December 1, 2026 verification: unchanged numerical
+scores, `status=passed`, **79 forecasting tests passed**, and **260 total tests
+passed, 6 skipped**. The later final `main` CI run, after the dashboard and
+assistant merges, reported 300 passed and 6 skipped. See the root README.
+Run/model identities reproduce on the recorded environment; execution
+IDs, timestamps, and manifest hashes vary.
 
 The complete verifier is `src/forecasting/verify.py`; contract/publication code
 is `src/forecasting/artifacts.py`. The audit verifies every saved-model test

@@ -267,9 +267,10 @@ the OpenMP runtime on macOS (`libomp`). No forecasting source was changed.
 - The in-memory batch is 321,886 aggregates, not 11 million raw trips. Much larger
   histories would need bounded batches, incremental reconciliation, and measured
   query/index tuning. The report's whole-table totals currently scan demand.
-- The four-table model-run contract remains unchanged. Importing model outputs
-  and connecting the dashboard/assistant or shared Airflow DAG are future team
-  integration work, not claimed as complete here.
+- The four-table model-run contract remains unchanged. This loader does not
+  import model outputs into `model_metrics` or `model_forecasts`. The dashboard
+  and assistant read Parquet and forecast artifacts directly. Airflow does not
+  call this loader.
 - The core principles demonstrated are explicit data grain, relational integrity,
   early validation, safe bulk transfer, atomic transactions, idempotent writes,
   source-to-database reconciliation, and isolated/reproducible testing.

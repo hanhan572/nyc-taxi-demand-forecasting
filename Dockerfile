@@ -18,8 +18,9 @@ WORKDIR /app
 COPY requirements-dashboard.txt .
 RUN pip install -r requirements-dashboard.txt
 
-# Only the code the dashboard needs. The assistant module is read-only and
-# used for its offline mock-tool preview; no API key is required.
+# Only the code the dashboard needs. The assistant module is read-only.
+# The dashboard calls its offline query API. No API key is required for
+# that path. A live OpenAI call is optional and is not the image default.
 COPY src/dashboard ./src/dashboard
 COPY src/assistant ./src/assistant
 

@@ -177,6 +177,8 @@ fixtures, not measured model performance.
   [timestamps](https://www.postgresql.org/docs/16/datatype-datetime.html), and
   [INSERT / ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html).
 
-This database foundation was implemented with AI assistance. Validation results
-describe executed checks; they do not imply completion of the team's end-to-end
-pipeline or model training.
+The Week 1 checks above used synthetic fixtures. The Week 2 loader later
+placed the real January–March aggregates in PostgreSQL and reconciled them;
+see the implementation guide. That loader does not insert forecast rows into
+`model_metrics` or `model_forecasts`. This database foundation was implemented
+with AI assistance. The numbers above describe executed checks.
