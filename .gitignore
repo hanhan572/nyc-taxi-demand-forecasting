@@ -68,3 +68,6 @@ coverage.xml
 
 # Local Docker overrides
 docker-compose.override.yml
+
+# Local demo recordings and generated presentation outputs
+demo_outputs/

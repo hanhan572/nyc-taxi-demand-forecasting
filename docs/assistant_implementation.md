@@ -180,7 +180,7 @@ python -m src.assistant.agent \
   'Which three TLC pickup zones were busiest on January 15, 2025 from 6 to 7 p.m. New York time?'
 ```
 
-Live verification is pending because this run had no OpenAI API key.
+A live OpenAI call was not made. This run had no API key.
 Mocked Responses verified tool output correlation by `call_id`, validation
 errors, the call budget, and safe answer rendering. [OpenAI function calling guide](https://developers.openai.com/api/docs/guides/function-calling)
 

@@ -4,7 +4,7 @@ This runbook covers the **verified five-task ingestion/transformation/analysis p
 
 ## Prerequisites
 
-- Python 3.12, Docker Desktop and Docker Compose
+- Python 3.11, Docker Desktop, and Docker Compose. GitHub Actions and the dashboard image use 3.11.
 - Internet access to NYC TLC and NOAA/NCEI sources for a fresh download
 - Sufficient local disk space for three monthly trip Parquet files
 - Commands issued from the project repository root
@@ -12,7 +12,7 @@ This runbook covers the **verified five-task ingestion/transformation/analysis p
 Create the environment and install repository dependencies (the project's root requirements are currently not fully version-pinned):
 
 ```bash
-python3.12 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
@@ -68,17 +68,18 @@ docker compose -f docker-compose.airflow.yml exec airflow python -m json.tool /o
 
 Do not use `docker compose down -v` to stop Airflow unless deleting its persistent metadata volume is intentional. The existing screenshot of the successful local manual run is at [`evidence/01_week3_airflow_multisource_success.png`](evidence/01_week3_airflow_multisource_success.png).
 
-## 5. Downstream handoff checklist
+## 5. Downstream handoff
 
-The upstream output contract is `location_id: Int64`, `hour: Datetime(us)` (NYC local timezone-naive), `pickup_count: UInt32`; the file contains only observed zone-hour pairs. The weather daily CSV/summary are separate analysis artifacts. Do **not** silently append weather columns to forecasting inputs or change the database schema without agreement.
+The upstream output contract is `location_id: Int64`, `hour: Datetime(us)` (NYC local timezone-naive), `pickup_count: UInt32`. The file contains only observed zone-hour pairs. The weather daily CSV and summary are separate analysis artifacts. Leave weather columns off the forecasting inputs, and leave the database schema unchanged unless the team agrees to a new contract.
 
-Refer to the module owners' definitive commands:
-- [PostgreSQL and schema](database_implementation.md)
-- [Forecasting and model artifacts](forecasting_implementation.md)
-- [Assistant](assistant_implementation.md)
-- [Dashboard, Docker, CI](dashboard_deployment.md)
+Completed in their own modules, outside this DAG:
 
-Record final evidence for database-row reconciliation, model metrics, Assistant integration, dashboard runtime, and all CI jobs before declaring full end-to-end completion.
+- PostgreSQL zone and hourly-demand load, reconciliation, and six SQL analyses: [database implementation](database_implementation.md). The forecast CSV mapping was not loaded into a live database.
+- January historical forecast, metrics, and artifact verification: [forecasting implementation](forecasting_implementation.md).
+- Structured offline assistant queries, including the dashboard calls: [Week 3 assistant guide](assistant_week3.md). A live OpenAI request was not verified. Earlier assistant notes remain in [assistant implementation](assistant_implementation.md).
+- Dashboard runtime, Docker, and CI: [dashboard deployment](dashboard_deployment.md). Final `main` CI is [Actions run 46902202239](https://github.com/hanhan572/nyc-taxi-demand-forecasting/actions/runs/46902202239) on `ed531bd`.
+
+Still separate from this DAG: Airflow does not execute the database loader, model training, Streamlit, or the assistant. CI does not repeat the real-data download or the opt-in PostgreSQL tests.
 
 ## 6. Debugging and security
 

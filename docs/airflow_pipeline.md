@@ -1,85 +1,146 @@
+# NYC Taxi and NOAA ETL Pipeline
 
-# NYC Taxi Multi-Month ETL Pipeline
+## Current DAG
 
-## Overview
+The pipeline that is in the repository now processes NYC TLC Yellow Taxi
+records for January–March 2025 and joins daily NOAA weather. Apache Airflow
+orchestrates five tasks and nothing downstream of them.
 
-This pipeline processes NYC TLC Yellow Taxi trip records for
-January–March 2025 using Polars and Apache Airflow.
+DAG file: `dags/taxi_demand_pipeline.py`
 
-The workflow contains three sequential tasks:
+DAG ID: `nyc_taxi_multimonth_etl`
 
-1. download_data
-2. transform_data
-3. validate_data
+Schedule: manual (`schedule=None`). The DAG does not run on a clock.
 
-Airflow DAG ID: `nyc_taxi_multimonth_etl`
+Tasks:
+
+1. `download_data`
+2. `transform_data`
+3. `validate_data`
+4. `download_weather`
+5. `analyze_weather_taxi`
+
+Dependencies in the DAG source:
+
+```text
+download_data >> transform_data >> validate_data
+download_weather >> analyze_weather_taxi
+validate_data >> analyze_weather_taxi
+```
+
+`download_weather` can run beside the taxi branch. The analysis task waits
+until both the taxi validation and the weather download have succeeded.
+
+```mermaid
+flowchart TD
+    D[download_data] --> T[transform_data]
+    T --> V[validate_data]
+    W[download_weather] --> A[analyze_weather_taxi]
+    V --> A
+```
+
+This DAG ingests TLC trips, builds the hourly demand Parquet, checks that
+file, downloads Central Park daily weather, and writes the descriptive daily
+join. It does not load PostgreSQL, train XGBoost, start Streamlit, or call
+the assistant.
+
+A manual run on November 30, 2026 (America/New_York) finished with all five
+tasks and the DAG run in the success state. Elapsed time was about 14.988
+seconds. No import errors were reported. Screenshot:
+[`evidence/01_week3_airflow_multisource_success.png`](evidence/01_week3_airflow_multisource_success.png).
 
 ## Dataset
 
-Source: NYC Taxi and Limousine Commission (TLC)
+Source: NYC Taxi and Limousine Commission (TLC) Yellow Taxi trips, plus the
+taxi zone lookup.
 
-Period: January 1 – March 31, 2025
+Period: January 1–March 31, 2025.
 
-Raw records: 11,198,026
-Valid pickups: 11,197,642
-Excluded records: 384
-Aggregated zone-hour rows: 321,886
-Unique pickup zones: 261
+| Metric | Value |
+|---|---:|
+| Raw records | 11,198,026 |
+| Valid pickups | 11,197,642 |
+| Excluded records | 384 |
+| Aggregated zone-hour rows | 321,886 |
+| Unique pickup zones | 261 |
 
-## Output Schema
+## Output schema
 
-- location_id: Int64
-- hour: Datetime (microseconds)
-- pickup_count: UInt32
+Hourly demand:
 
-Only observed zone-hour combinations are included.
-Missing combinations are not automatically represented as zeros.
+- `location_id`: Int64
+- `hour`: Datetime (microseconds), timezone-naive NYC local wall time
+- `pickup_count`: UInt32
 
-## Pipeline Components
+Only observed zone-hour combinations are included. Missing combinations are
+not written as zeros.
+
+Weather analysis outputs, separate from the hourly contract:
+
+- `data/raw/noaa_central_park_2025_q1.csv`
+- `data/processed/weather_taxi_daily_2025_q1.csv`
+- `data/processed/weather_taxi_summary_2025_q1.json`
+
+## Pipeline components
 
 ### Ingestion
+
 `src/ingestion/download_multiple_months.py`
 
-Downloads monthly trip Parquet files, validates required
-columns, and downloads the taxi zone lookup table.
+Downloads the monthly trip Parquet files, checks required columns, and
+downloads the taxi zone lookup.
 
 ### Transformation
+
 `src/transformation/process_multiple_months.py`
 
-Reuses the existing Week 1 Polars cleaning logic and
-produces monthly and combined hourly pickup demand.
+Reuses the Week 1 Polars cleaning function and writes monthly hourly files
+plus `data/processed/hourly_demand_2025-01_to_2025-03.parquet`.
 
-### Data Quality
+### Data quality
+
 `src/transformation/data_quality.py`
 
-Checks the output schema, null values, duplicate keys,
-date ranges, and record reconciliation.
+Checks schema, nulls, duplicate keys, date range, and raw-to-valid
+reconciliation. The report is saved locally to
+`data/processed/data_quality_report_2025.json`.
 
-The quality report is saved locally to:
+### Weather
 
-`data/processed/data_quality_report_2025.json`
+`src/ingestion/download_weather.py` requests NOAA/NCEI daily summaries for
+station `USW00094728` (Central Park) from January 1 through March 31, 2025.
+Variables include precipitation, maximum temperature, and minimum temperature.
 
-## Airflow
+`src/transformation/weather_taxi_analysis.py` sums hourly pickups to the
+civil date and joins that daily series to NOAA. The hourly demand schema is
+unchanged. Weather is not an XGBoost feature.
 
-DAG: `dags/taxi_demand_pipeline.py`
+Verified descriptive results:
 
-Task dependencies:
+| Item | Value |
+|---|---:|
+| Daily taxi-weather rows | 90 |
+| Days with precipitation data | 90 |
+| Days with measurable precipitation (`PRCP > 0`) | 25 |
+| Days without measurable precipitation (`PRCP = 0`) | 65 |
+| Mean daily pickups when `PRCP > 0` | 128,211.28 |
+| Mean daily pickups when `PRCP = 0` | 122,959.38 |
 
-download_data >> transform_data >> validate_data
+These figures describe an association. They are not a causal weather effect.
+A zero `PRCP` value can still mark trace precipitation. One Central Park
+station does not represent every taxi zone.
 
-The DAG uses a manual schedule and does not run automatically.
+## Local execution
 
-## Local Execution
-
-Start Docker Desktop, then run from the project root:
+Start Docker Desktop, then run from the repository root:
 
 ```bash
 docker compose -f docker-compose.airflow.yml up -d --build
 ```
 
-Open Airflow at http://localhost:8087
-
-Trigger the `nyc_taxi_multimonth_etl` DAG manually.
+Open Airflow at http://localhost:8087 and trigger `nyc_taxi_multimonth_etl`
+manually. The runbook lists import-error and task-list checks:
+[`pipeline_runbook.md`](pipeline_runbook.md).
 
 Stop the local Airflow environment:
 
@@ -87,165 +148,44 @@ Stop the local Airflow environment:
 docker compose -f docker-compose.airflow.yml down
 ```
 
-Do not use `down -v` unless you intentionally want to remove
-the local Airflow metadata volume.
+Do not use `down -v` unless you intend to remove the local Airflow metadata
+volume.
+
+The Compose file is for local coursework. It is not a production deployment.
+Raw and processed Parquet files are not committed. Reproducing the DAG
+requires network access to TLC and NOAA, plus Docker.
 
 ## Testing
 
 ```bash
 python -m pytest \
   tests/test_transformation.py \
-  tests/test_multimonth_pipeline.py -v
+  tests/test_multimonth_pipeline.py \
+  tests/test_weather_pipeline.py -v
 ```
 
-Result: 11 tests passed during Week 2 validation.
+The focused ETL and weather suite was 19 passed when those modules were
+verified (4 transformation + 7 multi-month + 8 weather). That count is not
+the full repository suite. The final `main` CI run is recorded in the root
+README.
 
-## Verification
+## Historical Week 2 DAG (three tasks)
 
-One manually triggered Airflow run completed successfully
-on November 28, 2026 (America/New_York).
+On November 28, 2026 the same DAG ID contained only the taxi branch:
 
-All three tasks reached Success.
+1. `download_data`
+2. `transform_data`
+3. `validate_data`
 
-The complete DAG Run duration was approximately 15.6 seconds.
+with `download_data >> transform_data >> validate_data`.
+
+A manual run that day succeeded for those three tasks in about 15.6 seconds.
+That run is the Week 2 milestone. The file in the repository today is the
+five-task DAG described at the top of this document. Do not use the
+three-task list as the current pipeline.
 
 ## Notes
 
-- Raw and processed Parquet data are not committed to Git.
-- The JSON data quality report is generated locally.
-- Record exclusions follow the existing cleaning criteria.
-- The Airflow Compose setup is intended for local development.
-- This workflow requires data access and Docker to reproduce.
-
----
-
-## Week 3: Multi-Source Integration
-
-### Independent Data Sources
-
-**Source 1: NYC Taxi and Limousine Commission (TLC)**
-
-- Yellow Taxi Trip Data: January–March 2025
-- Taxi Zone Lookup
-- https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page
-
-**Source 2: NOAA National Centers for Environmental Information**
-
-- Dataset: Daily Summaries
-- Station: Central Park, USW00094728
-- Period: January 1–March 31, 2025
-- Variables: precipitation, maximum temperature,
-  minimum temperature
-- https://www.ncei.noaa.gov/access/services/data/v1
-
-### Transformation
-
-The existing taxi pipeline aggregates trip records
-into hourly pickup counts by taxi zone.
-
-The new weather pipeline downloads and validates
-90 days of daily NOAA observations.
-
-Using Polars, hourly taxi demand is aggregated
-to daily demand and joined with NOAA weather
-observations by calendar date.
-
-The existing hourly demand schema remains unchanged.
-Weather is used for descriptive analysis, not
-for XGBoost model training.
-
-### Verified Results
-
-- Original taxi records: 11,198,026
-- Valid taxi pickups: 11,197,642
-- Excluded records: 384
-- Zone-hour records: 321,886
-- Daily taxi-weather records: 90
-- Days with available precipitation data: 90
-- Days with measurable precipitation: 25
-- Days without measurable precipitation: 65
-- Mean daily pickups when PRCP > 0: 128,211.28
-- Mean daily pickups when PRCP = 0: 122,959.38
-
-These findings are descriptive, not causal.
-A zero-valued PRCP observation can also include
-trace precipitation.
-
-Central Park observations are not necessarily
-representative of every NYC taxi zone.
-
-### Airflow Orchestration
-
-DAG ID: `nyc_taxi_multimonth_etl`
-
-Five tasks:
-
-1. download_data
-2. transform_data
-3. validate_data
-4. download_weather
-5. analyze_weather_taxi
-
-Dependencies:
-
-- download_data -> transform_data -> validate_data
-- download_weather -> analyze_weather_taxi
-- validate_data -> analyze_weather_taxi
-
-The weather ingestion branch can execute in
-parallel with the taxi ingestion pipeline.
-
-### Verified DAG Execution
-
-- Execution date (America/New_York): November 30, 2026
-- Run type: Manual
-- Final DAG state: Success
-- Tasks succeeded: 5 of 5
-- Duration: 14.988 seconds
-- Import errors: None reported
-
-Evidence:
-`docs/evidence/01_week3_airflow_multisource_success.png`
-
-This DAG orchestrates ingestion, transformation,
-quality validation, and the multi-source analysis.
-
-PostgreSQL loading and XGBoost training remain
-separate components unless downstream orchestration
-is implemented and independently verified.
-
-### Reproduction
-
-From the repository root:
-
-    docker compose -f docker-compose.airflow.yml up -d --build
-
-Open Airflow:
-
-    http://localhost:8087
-
-Manually trigger:
-
-    nyc_taxi_multimonth_etl
-
-Check DAG import errors:
-
-    docker compose -f docker-compose.airflow.yml exec airflow airflow dags list-import-errors
-
-Review the generated local output:
-
-    data/processed/weather_taxi_summary_2025_q1.json
-
-### Engineering Principles
-
-- Scalability: Polars scans and Parquet storage.
-- Modularity: Independent ingestion and analysis modules.
-- Reusability: Python CLI entry points and configurable paths.
-- Observability: Airflow task states and data-quality reports.
-- Governance: Documented source, dates, grain, and units.
-- Reliability: Input validation, automated tests, DAG retries.
-- Efficiency: Aggregation before the cross-source join.
-- Security: Source files and credentials are not committed.
-
-The Airflow Compose configuration is intended
-for local academic development, not production deployment.
+- Record exclusions follow the cleaning rules in `clean_taxi_data.py`.
+- The quality JSON and the weather summary are generated locally.
+- PostgreSQL loading and XGBoost training remain separate commands.
